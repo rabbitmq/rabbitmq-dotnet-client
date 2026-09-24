@@ -46,12 +46,14 @@ namespace RabbitMQ.Client
     {
         internal ResolvedTracingOptions(bool useRoutingKeyAsOperationName, bool usePublisherAsParent,
             bool includeMessageSizes,
+            bool captureVirtualHostAndClusterName,
             Action<Activity, IDictionary<string, object?>> contextInjector,
             Func<IReadOnlyBasicProperties, ActivityContext> contextExtractor)
         {
             UseRoutingKeyAsOperationName = useRoutingKeyAsOperationName;
             UsePublisherAsParent = usePublisherAsParent;
             IncludeMessageSizes = includeMessageSizes;
+            CaptureVirtualHostAndClusterName = captureVirtualHostAndClusterName;
             ContextInjector = contextInjector;
             ContextExtractor = contextExtractor;
         }
@@ -61,6 +63,7 @@ namespace RabbitMQ.Client
         internal bool UsePublisherAsParent { get; }
 
         internal bool IncludeMessageSizes { get; }
+        internal bool CaptureVirtualHostAndClusterName { get; }
 
         internal Action<Activity, IDictionary<string, object?>> ContextInjector { get; }
 

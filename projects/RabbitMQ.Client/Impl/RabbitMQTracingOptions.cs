@@ -62,6 +62,15 @@ namespace RabbitMQ.Client
         public bool IncludeMessageSizes { get; set; }
 
         /// <summary>
+        /// When <see langword="true"/>, publish, fetch, and delivery spans are tagged with
+        /// <c>messaging.rabbitmq.vhost.name</c> and <c>messaging.rabbitmq.cluster.name</c>. Defaults
+        /// to <see langword="false"/>: neither attribute is part of the OpenTelemetry messaging
+        /// semantic conventions yet (open-telemetry/semantic-conventions#3997), so this opts in
+        /// rather than committing to a stable attribute shape ahead of that discussion.
+        /// </summary>
+        public bool CaptureVirtualHostAndClusterName { get; set; } = false;
+
+        /// <summary>
         /// Injects the current <see cref="Activity"/> context into a published message's headers.
         /// Defaults to W3C trace-context propagation using
         /// <see cref="DistributedContextPropagator.Current"/>. Assigning <see langword="null"/>
