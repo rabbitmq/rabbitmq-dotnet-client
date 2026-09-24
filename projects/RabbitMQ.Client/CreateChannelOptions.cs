@@ -30,6 +30,8 @@
 //---------------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
+using System.Text;
 using System.Threading.RateLimiting;
 
 namespace RabbitMQ.Client
@@ -59,6 +61,8 @@ namespace RabbitMQ.Client
         private readonly ushort? _connectionConfigConsumerDispatchConcurrency;
         private readonly TimeSpan _connectionConfigContinuationTimeout;
         private readonly ConnectionTracingOptions? _connectionConfigTracingOptions;
+        private readonly string? _connectionConfigVirtualHost;
+        private readonly string? _connectionClusterName;
 
         /// <summary>
         /// Enable or disable publisher confirmations on this channel. Defaults to <c>false</c>
@@ -198,9 +202,14 @@ namespace RabbitMQ.Client
 
         internal ConnectionTracingOptions? TracingOptions => _connectionConfigTracingOptions;
 
+        internal string? VirtualHost => _connectionConfigVirtualHost;
+
+        internal string? ClusterName => _connectionClusterName;
+
         // A null source is channel 0 and CreateChannelAsync with no options. #2034 and the remarks
         // on this type carry why this copies rather than writing into the caller's instance.
-        private CreateChannelOptions(CreateChannelOptions? source, ConnectionConfig connectionConfig)
+        private CreateChannelOptions(CreateChannelOptions? source, ConnectionConfig connectionConfig,
+            IDictionary<string, object?>? serverProperties)
         {
             if (source is not null)
             {
@@ -219,10 +228,26 @@ namespace RabbitMQ.Client
             _connectionConfigConsumerDispatchConcurrency = connectionConfig.ConsumerDispatchConcurrency;
             _connectionConfigContinuationTimeout = connectionConfig.ContinuationTimeout;
             _connectionConfigTracingOptions = connectionConfig.TracingOptions;
+            _connectionConfigVirtualHost = connectionConfig.VirtualHost;
+            _connectionClusterName = ExtractClusterName(serverProperties);
         }
 
         internal static CreateChannelOptions ForConnection(CreateChannelOptions? createChannelOptions,
-            ConnectionConfig config)
-            => new CreateChannelOptions(createChannelOptions, config);
+            ConnectionConfig config, IDictionary<string, object?>? serverProperties = null)
+            => new CreateChannelOptions(createChannelOptions, config, serverProperties);
+
+        // Server-properties table entries decode to their raw AMQP wire representation; long
+        // strings (like cluster_name) arrive as UTF-8 byte[], not string.
+        private static string? ExtractClusterName(IDictionary<string, object?>? serverProperties)
+        {
+            if (serverProperties != null &&
+                serverProperties.TryGetValue("cluster_name", out object? clusterNameValue) &&
+                clusterNameValue is byte[] clusterNameBytes)
+            {
+                return Encoding.UTF8.GetString(clusterNameBytes);
+            }
+
+            return null;
+        }
     }
 }
