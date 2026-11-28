@@ -460,6 +460,78 @@ namespace Test.Integration
         }
 
         [Fact]
+        public async Task AnExchangeRecoveryHandlerThatRecordsAnExchangeDoesNotAbortRecovery_GH2182()
+        {
+            string failing = GenerateExchangeName() + "-recovery.exception.exchange";
+            string addedByHandler = GenerateExchangeName() + "-added.by.handler";
+            string deletedByHandler = GenerateExchangeName() + "-deleted.by.handler";
+            string replacedByHandler = GenerateExchangeName() + "-replaced.by.handler";
+
+            var succeeded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int recoveryErrors = 0;
+
+            var exceptionHandler = new TopologyRecoveryExceptionHandler
+            {
+                ExchangeRecoveryExceptionCondition = (re, ex) => re.Name == failing,
+                // Adding a record invalidated the live enumeration on every target framework.
+                ExchangeRecoveryExceptionHandlerAsync = async (re, ex, connection) =>
+                {
+                    await using IChannel channel = await connection.CreateChannelAsync();
+                    await channel.ExchangeDeclareAsync(re.Name, "topic", false, false);
+                    await channel.ExchangeDeclareAsync(addedByHandler, "direct", false, false);
+                    await channel.ExchangeDeleteAsync(deletedByHandler);
+                    await channel.ExchangeDeleteAsync(replacedByHandler);
+                    await channel.ExchangeDeclareAsync(replacedByHandler, "topic", false, false);
+                    await channel.CloseAsync();
+                }
+            };
+
+            AutorecoveringConnection conn = await CreateAutorecoveringConnectionWithTopologyRecoveryExceptionHandlerAsync(exceptionHandler);
+            conn.RecoverySucceededAsync += (source, ea) =>
+            {
+                succeeded.TrySetResult(true);
+                return Task.CompletedTask;
+            };
+            conn.ConnectionRecoveryErrorAsync += (source, ea) =>
+            {
+                Interlocked.Increment(ref recoveryErrors);
+                return Task.CompletedTask;
+            };
+
+            IChannel ch = await conn.CreateChannelAsync();
+            await ch.ExchangeDeclareAsync(failing, "direct", false, false);
+            await ch.ExchangeDeclareAsync(deletedByHandler, "direct", false, false);
+            await ch.ExchangeDeclareAsync(replacedByHandler, "direct", false, false);
+            await _channel.ExchangeDeleteAsync(failing);
+            await _channel.ExchangeDeclareAsync(failing, "topic", false, false);
+
+            try
+            {
+                await CloseAndWaitForRecoveryAsync(conn);
+                await WaitAsync(succeeded, "recovery succeeded");
+
+                Assert.Equal(0, Volatile.Read(ref recoveryErrors));
+                await AssertExchangeRecoveryAsync(_channel, addedByHandler);
+                // Recovery declares the replaced record; the stale direct one would have failed against topic.
+                await _channel.ExchangeDeclareAsync(replacedByHandler, "topic", false, false);
+                // Recovery must skip an entry the handler removed rather than declare it again.
+                await using IChannel probe = await _conn.CreateChannelAsync();
+                await Assert.ThrowsAsync<OperationInterruptedException>(() => probe.ExchangeDeclarePassiveAsync(deletedByHandler));
+            }
+            finally
+            {
+                await _channel.ExchangeDeleteAsync(failing);
+                await _channel.ExchangeDeleteAsync(addedByHandler);
+                await _channel.ExchangeDeleteAsync(deletedByHandler);
+                await _channel.ExchangeDeleteAsync(replacedByHandler);
+                await ch.CloseAsync();
+                await conn.CloseAsync();
+                await ch.DisposeAsync();
+                await conn.DisposeAsync();
+            }
+        }
+
+        [Fact]
         public async Task TestTopologyRecoveryBindingExceptionHandler()
         {
             string exchange = GenerateExchangeName();

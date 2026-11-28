@@ -492,8 +492,16 @@ namespace RabbitMQ.Client.Impl
                 throw new InvalidOperationException("recordedEntitiesSemaphore must be held");
             }
 
-            foreach (RecordedExchange recordedExchange in _recordedExchanges.Values.Where(x => _config.TopologyRecoveryFilter?.ExchangeFilter(x) ?? true))
+            // Names, not records: the exception handler runs with the semaphore released and can add,
+            // delete or replace a record, so each is read as it stands when its turn comes. #2182.
+            foreach (string exchangeName in _recordedExchanges.Keys.ToArray())
             {
+                if (!_recordedExchanges.TryGetValue(exchangeName, out RecordedExchange recordedExchange)
+                    || !(_config.TopologyRecoveryFilter?.ExchangeFilter(recordedExchange) ?? true))
+                {
+                    continue;
+                }
+
                 try
                 {
                     IChannel channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
