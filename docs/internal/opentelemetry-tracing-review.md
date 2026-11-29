@@ -537,5 +537,5 @@ One correction came out of writing it. Saying that `UsePublisherAsParent = false
 - `HasListeners()` / `IsAllDataRequested` guard pairing at all activity-creation sites.
 - Exception recording on the connection spans (`IEndpointResolverExtensions.cs` sets both the event and the status, and deliberately leaves the parent connection activity alone when a later endpoint succeeds - Group A preserved that, routing it through `SetActivityError` and picking up `error.type` in the process).
 - Public API surface parity between `net8.0` and `netstandard2.0`.
-- `RabbitMQ.Client.OpenTelemetry` packaging: TFMs, signing, SourceLink, and the `otel-` MinVer prefix for independent versioning.
+- `RabbitMQ.Client.OpenTelemetry` packaging: TFMs, signing, and the `otel-` MinVer prefix for independent versioning. SourceLink was not clean: the tree this was checked on built the package with none (#1972). CI now validates the symbols of every package (#2145).
 - The `OpenTelemetry.Api` 1.15.3 pin, which is the oldest version without GHSA-g94r-2vxg-569j.
