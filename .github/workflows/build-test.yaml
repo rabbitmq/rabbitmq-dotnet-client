@@ -175,6 +175,15 @@ jobs:
             projects/Test/Integration/bin
             projects/Test/SequentialIntegration/bin
             projects/RabbitMQ.*/bin
+      # 119 and 120 fetch each source file, which a pull request's merge commit may not serve, and 52 a
+      # page outside this repository; the release job runs them for RabbitMQ.Client. #2145.
+      - name: Validate packages
+        run: |
+          dotnet tool restore
+          for p in RabbitMQ.Client/RabbitMQ.Client RabbitMQ.Client.OpenTelemetry/RabbitMQ.Client.OpenTelemetry RabbitMQ.Client.OAuth2-NuGet/RabbitMQ.Client.OAuth2; do
+            dotnet build "${{ github.workspace }}/projects/$p.csproj" --configuration Release --property CI=true --property PackageOutputPath="${{ github.workspace }}/release-packages"
+          done
+          dotnet meziantou.validate-nuget-package "${{ github.workspace }}"/release-packages/*.nupkg --excluded-rules PackageIdAvailableOnNuGetOrg --excluded-rule-ids 52 --excluded-rule-ids 119 --excluded-rule-ids 120 --only-report-errors
   integration-ubuntu:
     needs: build-ubuntu
     runs-on: ubuntu-latest

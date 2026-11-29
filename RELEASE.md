@@ -89,12 +89,14 @@ The OpenTelemetry package takes its version from `otel-` tags, and the release w
     git push origin otel-1.0.0-rc.N
     ```
 
-2. Build at the tag on Windows, as the release workflow builds `RabbitMQ.Client`. The build also packs `RabbitMQ.Client`; do not push that one.
+2. Build at the tag on Windows, as the release workflow builds `RabbitMQ.Client`, from a clone with LF line endings so the symbols' checksums match the files SourceLink serves. The build also packs `RabbitMQ.Client`; do not push that one. Then validate the package.
 
     ```
-    git checkout otel-1.0.0-rc.N
-    git clean -xffd
+    git -c core.autocrlf=input clone --recurse-submodules --branch otel-1.0.0-rc.N https://github.com/rabbitmq/rabbitmq-dotnet-client.git
+    cd rabbitmq-dotnet-client
     dotnet build projects/RabbitMQ.Client.OpenTelemetry/RabbitMQ.Client.OpenTelemetry.csproj --configuration Release --property CI=true
+    dotnet tool restore
+    dotnet meziantou.validate-nuget-package packages/RabbitMQ.Client.OpenTelemetry.1.0.0-rc.N.nupkg --excluded-rules PackageIdAvailableOnNuGetOrg
     ```
 
 3. Check that `packages/RabbitMQ.Client.OpenTelemetry.1.0.0-rc.N.nupkg` has version `1.0.0-rc.N` and a `RabbitMQ.Client` dependency of `X.Y.Z`, then push it. Its `.snupkg` is pushed with it.
