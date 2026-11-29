@@ -285,7 +285,9 @@ namespace Test.SequentialIntegration
             request.Stop();
             stopped.Release();
 
-            Assert.Same(request, await forked.WaitAsync(WaitSpan));
+            // Non-generic WaitAsync: on net472 the generic overload does not exist and the result is lost.
+            await forked.WaitAsync(WaitSpan);
+            Assert.Same(request, await forked);
         }
 
 #pragma warning disable CS0618 // pins the process-wide extractor that other test classes replace
