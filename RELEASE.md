@@ -23,6 +23,16 @@ The release date is set to `UNRELEASED-DATE` as a placeholder. Review the
 output with `git diff CHANGELOG.md` and edit as needed before committing.
 
 
+## Ship the public API
+
+For each package getting a stable release from this commit, move its unshipped entries into the matching shipped files, in the commit the package's tag will point at. An OpenTelemetry prerelease keeps its entries unshipped; see the `RabbitMQ.Client.OpenTelemetry` prerelease section below.
+
+* `RabbitMQ.Client`: `projects/RabbitMQ.Client/PublicAPI/PublicAPI.Unshipped.net8.0.txt` and `PublicAPI.Unshipped.netstandard2.0.txt`, one pair per target framework.
+* `RabbitMQ.Client.OpenTelemetry` and `RabbitMQ.Client.OAuth2`: the flat `PublicAPI.Unshipped.txt` at each project root.
+
+Append each entry to the shipped file without re-sorting it. For a `*REMOVED*X` entry, delete the `X` line from the shipped file instead of appending. Keep the shipped files' `#nullable enable` first line and leave each unshipped file empty, 0 bytes. Then build: a missing, stale, duplicate or malformed entry fails the build.
+
+
 ## Create and push release tag
 
 Note: `alpha` releases are versioned by default via the MinVer package. The version is based off of the most recent tag.
