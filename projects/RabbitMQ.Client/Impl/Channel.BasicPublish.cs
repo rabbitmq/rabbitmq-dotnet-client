@@ -106,8 +106,8 @@ namespace RabbitMQ.Client.Impl
 
         private static void ThrowIfNullAddress(CachedString exchange, CachedString routingKey, IDisposable? bodyOwner)
         {
-            BodyOwner.ThrowIfNull(exchange, bodyOwner, nameof(exchange));
-            BodyOwner.ThrowIfNull(routingKey, bodyOwner, nameof(routingKey));
+            BodyOwner.DisposeOwnerAndThrowIfNull(exchange, bodyOwner, nameof(exchange));
+            BodyOwner.DisposeOwnerAndThrowIfNull(routingKey, bodyOwner, nameof(routingKey));
         }
 
         /// <summary>
