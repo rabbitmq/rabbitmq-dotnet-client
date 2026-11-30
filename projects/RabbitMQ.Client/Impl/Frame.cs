@@ -44,7 +44,7 @@ using RabbitMQ.Client.Util;
 
 namespace RabbitMQ.Client.Impl
 {
-    internal static class Framing
+    internal static partial class Framing
     {
         /* +------------+---------+----------------+---------+------------------+
          * | Frame Type | Channel | Payload length | Payload | Frame End Marker |
@@ -243,6 +243,12 @@ namespace RabbitMQ.Client.Impl
                 int remainingBodyBytes = bodyLength;
                 int size = GetTotalFrameSetSize(framingSize, bodyLength, maxBodyPayloadBytes);
 
+                if (size > PooledBodySegment.ChunkSize && bodyLength != 0)
+                {
+                    ReadOnlySequence<byte> pooledBody = PooledBodySegment.CopyFrom(new ReadOnlySequence<byte>(body), out IDisposable pooledOwner);
+                    return SerializeWithBodyOwner(ref method, ref header, pooledBody, pooledOwner, channelNumber, maxBodyPayloadBytes, framingSize, size);
+                }
+
                 // Will be returned by SocketFrameWriter.WriteLoop
                 byte[] buffer = ArrayPool<byte>.Shared.Rent(size);
 
@@ -291,8 +297,8 @@ namespace RabbitMQ.Client.Impl
         /// Serializes a method, header and a (potentially non-contiguous) body into a set of AMQP frames.
         /// </summary>
         /// <remarks>
-        /// When <paramref name="bodyOwner"/> is <c>null</c> the body is copied into a single pooled
-        /// buffer, because the caller retains ownership of the memory backing the sequence. Otherwise
+        /// When <paramref name="bodyOwner"/> is <c>null</c> the body is copied into pooled buffers,
+        /// because the caller retains ownership of the memory backing the sequence. Otherwise
         /// ownership is transferred to the returned <see cref="OutgoingFrame"/>, which writes the
         /// segments straight to the wire and disposes <paramref name="bodyOwner"/> afterwards.
         /// </remarks>
@@ -313,6 +319,12 @@ namespace RabbitMQ.Client.Impl
 
             if (bodyOwner is null)
             {
+                if (totalSize > PooledBodySegment.ChunkSize)
+                {
+                    ReadOnlySequence<byte> pooledBody = PooledBodySegment.CopyFrom(body, out IDisposable pooledOwner);
+                    return SerializeWithBodyOwner(ref method, ref header, pooledBody, pooledOwner, channelNumber, maxBodyPayloadBytes, framingSize, totalSize);
+                }
+
                 // Will be returned by SocketFrameWriter.WriteLoop
                 byte[] buffer = ArrayPool<byte>.Shared.Rent(totalSize);
 
@@ -333,24 +345,31 @@ namespace RabbitMQ.Client.Impl
             }
             else
             {
-                // Rent a smaller buffer exclusively for the Method and Header
-                byte[] buffer = ArrayPool<byte>.Shared.Rent(framingSize);
-                Span<byte> bufferSpan = buffer.AsSpan(0, framingSize);
-
-                int offset = Method.WriteTo(bufferSpan, channelNumber, ref method);
-                offset += Header.WriteTo(bufferSpan.Slice(offset), channelNumber, ref header, bodyLength);
-
-                System.Diagnostics.Debug.Assert(offset == framingSize, $"Serialized to wrong size, expect {framingSize}, offset {offset}");
-
-                return new OutgoingFrame(
-                    buffer,
-                    framingSize,
-                    body,
-                    bodyOwner,
-                    channelNumber,
-                    maxBodyPayloadBytes,
-                    totalSize);
+                return SerializeWithBodyOwner(ref method, ref header, body, bodyOwner, channelNumber, maxBodyPayloadBytes, framingSize, totalSize);
             }
+        }
+
+        private static OutgoingFrame SerializeWithBodyOwner<TMethod, THeader>(ref TMethod method, ref THeader header, ReadOnlySequence<byte> body, IDisposable bodyOwner, ushort channelNumber, int maxBodyPayloadBytes, int framingSize, int totalSize)
+            where TMethod : struct, IOutgoingAmqpMethod
+            where THeader : IAmqpHeader
+        {
+            // Rent a smaller buffer exclusively for the Method and Header
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(framingSize);
+            Span<byte> bufferSpan = buffer.AsSpan(0, framingSize);
+
+            int offset = Method.WriteTo(bufferSpan, channelNumber, ref method);
+            offset += Header.WriteTo(bufferSpan.Slice(offset), channelNumber, ref header, (int)body.Length);
+
+            System.Diagnostics.Debug.Assert(offset == framingSize, $"Serialized to wrong size, expect {framingSize}, offset {offset}");
+
+            return new OutgoingFrame(
+                buffer,
+                framingSize,
+                body,
+                bodyOwner,
+                channelNumber,
+                maxBodyPayloadBytes,
+                totalSize);
         }
 
         /// <summary>

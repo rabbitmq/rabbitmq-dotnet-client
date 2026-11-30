@@ -79,6 +79,26 @@ namespace Test.Unit
         }
 
         [Theory]
+        // Framed size just over one 64 KiB chunk, a body of exactly one chunk, and several chunks
+        // with body frames that straddle chunk boundaries.
+        [InlineData(65_500, 131_064)]
+        [InlineData(65_536, 131_064)]
+        [InlineData(300_000, 131_064)]
+        [InlineData(300_000, 1_000)]
+        public async Task LargeBodyWithoutOwnerIsCopiedInChunksAndFramedLikeTheOwnerPath_GH2167(int bodyLength, int maxBodyPayloadBytes)
+        {
+            byte[] body = GetBody(bodyLength);
+            ReadOnlySequence<byte> segmented = ReadOnlySequenceFactory.CreateSegmented(body, 10_000);
+
+            var owner = new TrackingDisposable();
+            byte[] expected = await SerializeToArray(new ReadOnlySequence<byte>(body), owner, maxBodyPayloadBytes);
+
+            Assert.Equal(expected, await SerializeToArray(body, null, maxBodyPayloadBytes));
+            Assert.Equal(expected, await SerializeToArray(segmented, null, maxBodyPayloadBytes));
+            Assert.Equal(1, owner.DisposeCount);
+        }
+
+        [Theory]
         [InlineData(64, 16, 4)]
         [InlineData(70, 7, 16)]
         public async Task SizeMatchesTheNumberOfBytesWrittenOnBothPaths(int bodyLength, int segmentSize, int maxBodyPayloadBytes)
@@ -234,7 +254,7 @@ namespace Test.Unit
         {
             try
             {
-                var pipe = new Pipe();
+                var pipe = new Pipe(new PipeOptions(pauseWriterThreshold: 0, resumeWriterThreshold: 0));
                 await frame.WriteToAsync(pipe.Writer, async () => await pipe.Writer.FlushAsync());
                 pipe.Writer.Complete();
 
