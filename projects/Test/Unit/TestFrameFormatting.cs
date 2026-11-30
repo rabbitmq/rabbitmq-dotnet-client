@@ -32,7 +32,6 @@
 using System;
 using System.Buffers;
 using System.IO.Pipelines;
-using System.Threading.Tasks;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Framing;
 using RabbitMQ.Client.Impl;
@@ -43,15 +42,17 @@ namespace Test.Unit
     public class TestFrameFormatting : WireFormattingFixture
     {
         [Fact]
-        public async Task HeartbeatFrame()
+        public void HeartbeatFrame()
         {
             OutgoingFrame sfc = Framing.Heartbeat.GetHeartbeatFrame();
             var pipe = new Pipe();
-            await sfc.WriteToAsync(pipe.Writer, async () => await pipe.Writer.FlushAsync());
+            OutgoingFrame.Cursor cursor = default;
+            Assert.False(sfc.WriteNext(pipe.Writer, ref cursor, out int bytesWritten));
+            Assert.Equal(Framing.BaseFrameSize, bytesWritten);
             pipe.Writer.Complete();
             pipe.Reader.TryRead(out ReadResult result);
             Assert.Equal(Framing.BaseFrameSize, (int)result.Buffer.Length);
-            byte[] frameSpan = result.Buffer.ToArray();
+            ReadOnlySpan<byte> frameSpan = result.Buffer.ToArray();
             try
             {
                 Assert.Equal(8, frameSpan.Length);

@@ -32,7 +32,6 @@
 using System;
 using System.Buffers;
 using System.Diagnostics;
-using System.Threading.Tasks;
 using static RabbitMQ.Client.Impl.Framing;
 
 namespace RabbitMQ.Client
@@ -92,36 +91,35 @@ namespace RabbitMQ.Client
 
         internal int Size { get; }
 
-        private const int FlushThresholdBytes = 64 * 1024;
-
-        internal readonly async ValueTask WriteToAsync(IBufferWriter<byte> writer, Func<ValueTask> flushAsync)
+        internal readonly bool WriteNext(IBufferWriter<byte> writer, ref Cursor cursor, out int bytesWritten)
         {
-            Debug.Assert(_methodAndHeaderArray is not null);
-            writer.Write(_methodAndHeaderArray.AsSpan(0, _methodAndHeaderLength));
-
-            // A multi-segment body is sliced per frame and may span segments within one frame.
-            bool isSingleSegment = _body.IsSingleSegment;
-            ReadOnlySequence<byte> remainingBody = _body;
-            long remainingBodyBytes = remainingBody.Length;
-            int unflushedBytes = _methodAndHeaderLength;
-
-            while (remainingBodyBytes > 0)
+            // The method and header on the first call, then one body frame per call; returns whether frames remain.
+            if (!cursor.Started)
             {
-                int payloadSize = (int)Math.Min(remainingBodyBytes, _maxBodyPayloadBytes);
-                ReadOnlySequence<byte> payload = remainingBody.Slice(0, payloadSize);
-                unflushedBytes += isSingleSegment
-                    ? BodySegment.WriteTo(writer, _channelNumber, payload.First.Span)
-                    : BodySegment.WriteTo(writer, _channelNumber, payload);
-                remainingBody = remainingBody.Slice(payloadSize);
-                remainingBodyBytes -= payloadSize;
-
-                // The pipe holds a copy of every frame written since the last flush. The caller flushes after the last one.
-                if (unflushedBytes >= FlushThresholdBytes && remainingBodyBytes > 0)
-                {
-                    await flushAsync().ConfigureAwait(false);
-                    unflushedBytes = 0;
-                }
+                Debug.Assert(_methodAndHeaderArray is not null);
+                writer.Write(_methodAndHeaderArray.AsSpan(0, _methodAndHeaderLength));
+                cursor.Started = true;
+                cursor.RemainingBody = _body;
+                bytesWritten = _methodAndHeaderLength;
+                return !_body.IsEmpty;
             }
+
+            ReadOnlySequence<byte> remainingBody = cursor.RemainingBody;
+            long remainingBodyBytes = remainingBody.Length;
+            Debug.Assert(remainingBodyBytes > 0);
+            int payloadSize = (int)Math.Min(remainingBodyBytes, _maxBodyPayloadBytes);
+            if (remainingBody.IsSingleSegment)
+            {
+                bytesWritten = BodySegment.WriteTo(writer, _channelNumber, remainingBody.First.Span.Slice(0, payloadSize));
+            }
+            else
+            {
+                // A multi-segment body is sliced per frame and may span segments within one frame.
+                bytesWritten = BodySegment.WriteTo(writer, _channelNumber, remainingBody.Slice(0, payloadSize));
+            }
+
+            cursor.RemainingBody = remainingBody.Slice(payloadSize);
+            return remainingBodyBytes > payloadSize;
         }
 
         public void Dispose()
@@ -136,6 +134,12 @@ namespace RabbitMQ.Client
             _bodyOwner = null;
             _body = default;
             BodyOwner.Dispose(bodyOwner);
+        }
+
+        internal struct Cursor
+        {
+            internal ReadOnlySequence<byte> RemainingBody;
+            internal bool Started;
         }
     }
 }
