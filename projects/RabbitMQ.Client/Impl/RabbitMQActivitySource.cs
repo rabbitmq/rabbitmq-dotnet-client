@@ -729,15 +729,13 @@ namespace RabbitMQ.Client
         {
             if (!string.IsNullOrEmpty(endpoint.HostName))
             {
-                activity
-                    .SetTag("server.address", endpoint.HostName);
+                activity.SetTag("server.address", endpoint.HostName);
             }
 
             // Port reads Ssl when no port is set, and Ssl can be null.
             if (endpoint.PortOrMinusOne != AmqpTcpEndpoint.UseDefaultPort || endpoint.Ssl is not null)
             {
-                activity
-                    .SetTag("server.port", endpoint.Port);
+                activity.SetTag("server.port", endpoint.Port);
             }
         }
 
