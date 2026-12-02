@@ -484,6 +484,7 @@ Extraction and dispatch-loop invariants (#2154):
 - Both extractors parsed with the three-argument `ActivityContext.TryParse`, so an extracted context was local. They pass `isRemote: true`; `ParentBased` sampling decides on it.
 - The extractor is application code and ran unguarded before the consumer callback, so one that threw dropped the delivery. `ExtractUpstreamContext` logs the exception and traces the message without its upstream context.
 - A delivery span without an upstream parent falls back to `Activity.Current`, and the consumer dispatch loops inherited it from whatever created the channel: an application span, or after recovery the stopped `connection attempt` span. The loops now start with `Activity.Current` cleared.
+- A fetch runs on the caller's flow, and the extractor writes `Baggage.Current`, so a fetch replaces the caller's baggage with the message's, as a delivery does. Skipping extraction for a fetch without headers was tried and rejected: a previous fetch with headers had already written its baggage into the caller's flow, so it stayed. Leaving the caller's baggage alone needs the extractor to know it serves a fetch (#2212).
 
 ## Consumer concurrency: no defects found
 

@@ -139,26 +139,14 @@ namespace OpenTelemetry.Trace
 
         private static ActivityContext OpenTelemetryContextExtractor(IReadOnlyBasicProperties props)
         {
-            /*
-             * A message with no headers at all has nothing to extract. Returning early
-             * matters: without it the getter below is called once per propagator field
-             * with a null carrier, and the correct result depends entirely on its
-             * catch block swallowing a NullReferenceException.
-             *
-             * Baggage.Current is reset first: it is AsyncLocal-backed and the consumer
-             * dispatcher processes deliveries sequentially on one async flow, so a
-             * header-less delivery must not inherit the previous message's baggage.
-             * The non-early path below resets it via parentContext.Baggage; this branch
-             * has to do it explicitly. See issue #1967.
-             */
+            // Reset first: deliveries share one async flow, so a message must not inherit the previous
+            // one's baggage, even when the propagator throws. #1967, #2154.
+            Baggage.Current = default;
             if (props.Headers is null)
             {
-                Baggage.Current = default;
                 return default;
             }
 
-            // Reset before extracting, so a propagator that throws leaves no stale baggage. #2154.
-            Baggage.Current = default;
             var parentContext = Propagators.DefaultTextMapPropagator.Extract(default, props.Headers, OpenTelemetryContextGetter);
             Baggage.Current = parentContext.Baggage;
             return parentContext.ActivityContext;

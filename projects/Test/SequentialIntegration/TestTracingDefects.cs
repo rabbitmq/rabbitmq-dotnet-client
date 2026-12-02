@@ -207,7 +207,7 @@ namespace Test.SequentialIntegration
         }
 
         [Fact]
-        public async Task AHeaderlessFetchKeepsTheCallersBaggage_GH2154()
+        public async Task AFetchReplacesTheCallersBaggageWithTheMessages_GH2154()
         {
             using var scope = new TracingConfigurationScope();
             PinDefaultProcessWideOptions();
@@ -228,9 +228,10 @@ namespace Test.SequentialIntegration
                 Baggage.SetBaggage("tenant", "acme");
                 BasicGetResult fetched = await ch.BasicGetAsync(queueName, autoAck: true);
 
+                // The same rule as AddRabbitMQInstrumentation(): a fetch takes the message's baggage, none here. #2212.
                 Assert.NotNull(fetched);
                 Assert.Null(fetched.BasicProperties.Headers);
-                Assert.Equal("acme", Baggage.GetBaggage("tenant"));
+                Assert.Null(Baggage.GetBaggage("tenant"));
                 fetchRecorder.VerifyActivityRecordedOnce();
             }
             finally
