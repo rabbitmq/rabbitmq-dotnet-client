@@ -9,6 +9,9 @@ namespace RabbitMQ.Client
 {
     public class AsyncDefaultBasicConsumer : IAsyncBasicConsumer
     {
+        // Guards the tags and both health fields: dispatch concurrency above 1 runs lifecycle callbacks
+        // in parallel, and readers must see the health pair as one callback left it. #2016.
+        private readonly object _stateLock = new object();
         private readonly HashSet<string> _consumerTags = new HashSet<string>();
 
         /// <summary>
@@ -28,7 +31,10 @@ namespace RabbitMQ.Client
         {
             get
             {
-                return _consumerTags.ToArray();
+                lock (_stateLock)
+                {
+                    return _consumerTags.ToArray();
+                }
             }
         }
 
@@ -42,7 +48,16 @@ namespace RabbitMQ.Client
         /// Safe to poll from another thread. Goes <c>false</c> both when the channel shuts down and when
         /// the consumer is cancelled from either side; <see cref="ShutdownReason"/> tells those apart.
         /// </remarks>
-        public bool IsRunning => Volatile.Read(ref _isRunning);
+        public bool IsRunning
+        {
+            get
+            {
+                lock (_stateLock)
+                {
+                    return _isRunning;
+                }
+            }
+        }
 
         /// <summary>
         /// Describes why our <see cref="IChannel"/> shut down, or null if it has not shut down since this
@@ -62,11 +77,20 @@ namespace RabbitMQ.Client
         /// This reports channel shutdown only. A cancelled consumer - whether the broker sent
         /// <c>basic.cancel</c> or the application called <c>BasicCancelAsync</c> - leaves this null and
         /// sets <see cref="IsRunning"/> <c>false</c>, so a health check that only reads this one cannot
-        /// see a cancellation. The two are written separately, so they can be observed disagreeing while
-        /// a registration or a shutdown is in flight - see rabbitmq/rabbitmq-dotnet-client#2016.
+        /// see a cancellation. Each registration or shutdown updates both together, but reading the
+        /// two properties is two reads, which a callback can fall between.
         /// </para>
         /// </remarks>
-        public ShutdownEventArgs? ShutdownReason => Volatile.Read(ref _shutdownReason);
+        public ShutdownEventArgs? ShutdownReason
+        {
+            get
+            {
+                lock (_stateLock)
+                {
+                    return _shutdownReason;
+                }
+            }
+        }
 
         /// <summary>
         /// Retrieve the <see cref="IChannel"/> this consumer is associated with,
@@ -106,19 +130,21 @@ namespace RabbitMQ.Client
         /// </param>
         public virtual Task HandleBasicConsumeOkAsync(string consumerTag, CancellationToken cancellationToken = default)
         {
-            // Record nothing once the channel is going down: a registration confirmed now never
-            // delivers, so clearing the reason would leave a dead channel reading as healthy.
-            // #2006, docs/internal/connection-shutdown-and-cancellation.md.
-            if (cancellationToken.IsCancellationRequested)
+            lock (_stateLock)
             {
-                return Task.CompletedTask;
+                // Record nothing once the channel is going down: a registration confirmed now never delivers.
+                // Checked under the lock, since the dispatcher cancels the token before a shutdown runs.
+                // #2006, #2016, docs/internal/connection-shutdown-and-cancellation.md.
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return Task.CompletedTask;
+                }
+
+                _consumerTags.Add(consumerTag);
+                _isRunning = true;
+                _shutdownReason = null;
             }
 
-            _consumerTags.Add(consumerTag);
-
-            // Running first, so the only pair observable midway is the documented one: reason set, running true.
-            Volatile.Write(ref _isRunning, true);
-            Volatile.Write(ref _shutdownReason, null);
             return Task.CompletedTask;
         }
 
@@ -152,8 +178,15 @@ namespace RabbitMQ.Client
         /// <param name="reason">Shutdown context.</param>
         public virtual Task HandleChannelShutdownAsync(object channel, ShutdownEventArgs reason)
         {
-            Volatile.Write(ref _shutdownReason, reason);
-            return OnCancelAsync(ConsumerTags, reason.CancellationToken);
+            string[] consumerTags;
+            lock (_stateLock)
+            {
+                _shutdownReason = reason;
+                _isRunning = false;
+                consumerTags = _consumerTags.ToArray();
+            }
+
+            return OnCancelAsync(consumerTags, reason.CancellationToken);
         }
 
         /// <summary>
@@ -165,11 +198,14 @@ namespace RabbitMQ.Client
         /// </remarks>
         protected virtual Task OnCancelAsync(string[] consumerTags, CancellationToken cancellationToken = default)
         {
-            Volatile.Write(ref _isRunning, false);
-
-            foreach (string consumerTag in consumerTags)
+            lock (_stateLock)
             {
-                _consumerTags.Remove(consumerTag);
+                _isRunning = false;
+
+                foreach (string consumerTag in consumerTags)
+                {
+                    _consumerTags.Remove(consumerTag);
+                }
             }
 
             return Task.CompletedTask;
