@@ -492,8 +492,16 @@ namespace RabbitMQ.Client.Impl
                 throw new InvalidOperationException("recordedEntitiesSemaphore must be held");
             }
 
-            foreach (RecordedExchange recordedExchange in _recordedExchanges.Values.Where(x => _config.TopologyRecoveryFilter?.ExchangeFilter(x) ?? true))
+            // Names, not records: the exception handler runs with the semaphore released and can add,
+            // delete or replace a record, so each is read as it stands when its turn comes. #2182.
+            foreach (string exchangeName in _recordedExchanges.Keys.ToArray())
             {
+                if (!_recordedExchanges.TryGetValue(exchangeName, out RecordedExchange recordedExchange)
+                    || !(_config.TopologyRecoveryFilter?.ExchangeFilter(recordedExchange) ?? true))
+                {
+                    continue;
+                }
+
                 try
                 {
                     IChannel channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -637,7 +645,7 @@ namespace RabbitMQ.Client.Impl
                 {
                     foreach (RecordedBinding b in _recordedBindings.ToArray())
                     {
-                        if (b.Destination == oldName)
+                        if (b.IsQueueBinding && b.Destination == oldName)
                         {
                             _recordedBindings.Remove(b);
                             _recordedBindings.Add(new RecordedBinding(newName, b));
@@ -671,8 +679,14 @@ namespace RabbitMQ.Client.Impl
                 throw new InvalidOperationException("recordedEntitiesSemaphore must be held");
             }
 
-            foreach (RecordedBinding binding in _recordedBindings.Where(x => _config.TopologyRecoveryFilter?.BindingFilter(x) ?? true))
+            // A snapshot: the exception handler runs with the semaphore released and can change the set. #2147.
+            foreach (RecordedBinding binding in _recordedBindings.Where(x => _config.TopologyRecoveryFilter?.BindingFilter(x) ?? true).ToArray())
             {
+                if (!_recordedBindings.Contains(binding))
+                {
+                    continue;
+                }
+
                 try
                 {
                     IChannel channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);

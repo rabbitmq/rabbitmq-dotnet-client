@@ -40,7 +40,7 @@ namespace RabbitMQ.Client.Impl
 {
     internal sealed class CommandAssembler
     {
-        private const int MaxArrayOfBytesSize = 2_147_483_591;
+        internal const int MaxArrayOfBytesSize = 2_147_483_591;
 
         private readonly IncomingCommand _currentCommand;
         private readonly uint _maxBodyLength;
