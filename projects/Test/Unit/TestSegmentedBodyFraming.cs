@@ -35,8 +35,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipelines;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
 using System.Threading.Tasks;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Impl;
 using Xunit;
 
 namespace Test.Unit
@@ -62,13 +66,13 @@ namespace Test.Unit
         [InlineData(70, 7, 16)]
         [InlineData(70, 1, 3)]
         [InlineData(1, 1, 1)]
-        public async Task SegmentedBodyIsByteIdenticalToContiguousBody(int bodyLength, int segmentSize, int maxBodyPayloadBytes)
+        public void SegmentedBodyIsByteIdenticalToContiguousBody(int bodyLength, int segmentSize, int maxBodyPayloadBytes)
         {
             byte[] body = GetBody(bodyLength);
             ReadOnlySequence<byte> segmented = ReadOnlySequenceFactory.CreateSegmented(body, segmentSize);
 
-            byte[] contiguousBytes = await WriteToArray(CreateFrame(new ReadOnlySequence<byte>(body), maxBodyPayloadBytes));
-            byte[] segmentedBytes = await WriteToArray(CreateFrame(segmented, maxBodyPayloadBytes));
+            byte[] contiguousBytes = WriteToArray(CreateFrame(new ReadOnlySequence<byte>(body), maxBodyPayloadBytes));
+            byte[] segmentedBytes = WriteToArray(CreateFrame(segmented, maxBodyPayloadBytes));
 
             Assert.Equal(contiguousBytes, segmentedBytes);
         }
@@ -91,13 +95,13 @@ namespace Test.Unit
         [InlineData(64, 16, 64, 1)]  // payload covers the whole body
         [InlineData(70, 16, 7, 10)]  // ragged last frame
         [InlineData(70, 16, int.MaxValue, 1)]
-        public async Task SegmentedBodyProducesExpectedBodyFrames(int bodyLength, int segmentSize,
+        public void SegmentedBodyProducesExpectedBodyFrames(int bodyLength, int segmentSize,
             int maxBodyPayloadBytes, int expectedBodyFrameCount)
         {
             byte[] body = GetBody(bodyLength);
             ReadOnlySequence<byte> segmented = ReadOnlySequenceFactory.CreateSegmented(body, segmentSize);
 
-            byte[] bytes = await WriteToArray(CreateFrame(segmented, maxBodyPayloadBytes));
+            byte[] bytes = WriteToArray(CreateFrame(segmented, maxBodyPayloadBytes));
 
             Assert.Equal(s_methodAndHeader, bytes.AsSpan(0, s_methodAndHeader.Length).ToArray());
 
@@ -115,7 +119,7 @@ namespace Test.Unit
         }
 
         [Fact]
-        public async Task SizeMatchesTheNumberOfBytesWritten()
+        public void SizeMatchesTheNumberOfBytesWritten()
         {
             const int BodyLength = 70;
             const int SegmentSize = 16;
@@ -127,30 +131,30 @@ namespace Test.Unit
             OutgoingFrame frame = CreateFrame(segmented, MaxBodyPayloadBytes);
             int size = frame.Size;
 
-            Assert.Equal(size, (await WriteToArray(frame)).Length);
+            Assert.Equal(size, WriteToArray(frame).Length);
         }
 
         [Fact]
-        public async Task EmptySequenceProducesNoBodyFrames()
+        public void EmptySequenceProducesNoBodyFrames()
         {
-            byte[] bytes = await WriteToArray(CreateFrame(ReadOnlySequence<byte>.Empty, 16));
+            byte[] bytes = WriteToArray(CreateFrame(ReadOnlySequence<byte>.Empty, 16));
             Assert.Equal(s_methodAndHeader, bytes);
         }
 
         [Fact]
-        public async Task SequenceOfEmptySegmentsProducesNoBodyFrames()
+        public void SequenceOfEmptySegmentsProducesNoBodyFrames()
         {
             ReadOnlySequence<byte> segmented = ReadOnlySequenceFactory.CreateSegmented(
                 Array.Empty<byte>(), Array.Empty<byte>(), Array.Empty<byte>());
 
             Assert.Equal(0, segmented.Length);
 
-            byte[] bytes = await WriteToArray(CreateFrame(segmented, 16));
+            byte[] bytes = WriteToArray(CreateFrame(segmented, 16));
             Assert.Equal(s_methodAndHeader, bytes);
         }
 
         [Fact]
-        public async Task EmptySegmentsInterleavedWithDataAreSkipped()
+        public void EmptySegmentsInterleavedWithDataAreSkipped()
         {
             ReadOnlySequence<byte> segmented = ReadOnlySequenceFactory.CreateSegmented(
                 new byte[] { 1, 2, 3 },
@@ -162,8 +166,8 @@ namespace Test.Unit
             byte[] expectedBody = { 1, 2, 3, 4, 5, 6 };
             Assert.Equal(expectedBody.Length, segmented.Length);
 
-            byte[] contiguousBytes = await WriteToArray(CreateFrame(new ReadOnlySequence<byte>(expectedBody), 4));
-            byte[] segmentedBytes = await WriteToArray(CreateFrame(segmented, 4));
+            byte[] contiguousBytes = WriteToArray(CreateFrame(new ReadOnlySequence<byte>(expectedBody), 4));
+            byte[] segmentedBytes = WriteToArray(CreateFrame(segmented, 4));
 
             Assert.Equal(contiguousBytes, segmentedBytes);
         }
@@ -201,16 +205,7 @@ namespace Test.Unit
             var pool = new PeakTrackingMemoryPool();
             using var stream = new MemoryStream();
             PipeWriter writer = PipeWriter.Create(stream, new StreamPipeWriterOptions(pool: pool, leaveOpen: true));
-            OutgoingFrame frame = CreateFrame(sequence, MaxBodyPayloadBytes);
-            try
-            {
-                await frame.WriteToAsync(writer, async () => await writer.FlushAsync());
-                await writer.FlushAsync();
-            }
-            finally
-            {
-                frame.Dispose();
-            }
+            await WriteLikeTheWriteLoopAsync(CreateFrame(sequence, MaxBodyPayloadBytes), writer);
 
             // Without flushes between frames the pipe holds the whole body at once.
             Assert.True(pool.PeakRentedBytes < 2 * (MaxBodyPayloadBytes + 8),
@@ -223,22 +218,102 @@ namespace Test.Unit
             Assert.Equal(body, bodyFrames.SelectMany(f => f).ToArray());
         }
 
-        [Fact]
-        public async Task BodyBelowTheThresholdIsNotFlushedBetweenFrames_GH2166()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void EachWriteNextAfterTheFirstWritesOneBodyFrame_GH2208(bool segmented)
         {
-            int flushes = 0;
+            // The write loop bounds the pipe at its threshold plus one frame only if no call writes more.
+            byte[] body = GetBody(70);
+            ReadOnlySequence<byte> sequence = segmented
+                ? ReadOnlySequenceFactory.CreateSegmented(body, 16)
+                : new ReadOnlySequence<byte>(body);
             var pipe = new Pipe();
-            OutgoingFrame frame = CreateFrame(ReadOnlySequenceFactory.CreateSegmented(GetBody(1000), 16), 16);
+            OutgoingFrame frame = CreateFrame(sequence, 16);
+            var bytesPerCall = new List<int>();
             try
             {
-                await frame.WriteToAsync(pipe.Writer, () => { flushes++; return default; });
+                OutgoingFrame.Cursor cursor = default;
+                bool framesRemain;
+                do
+                {
+                    framesRemain = frame.WriteNext(pipe.Writer, ref cursor, out int bytesWritten);
+                    bytesPerCall.Add(bytesWritten);
+                }
+                while (framesRemain);
+
+                Assert.Equal(frame.Size, bytesPerCall.Sum());
             }
             finally
             {
                 frame.Dispose();
             }
 
-            Assert.Equal(0, flushes);
+            Assert.Equal(new[] { s_methodAndHeader.Length, 24, 24, 24, 24, 14 }, bytesPerCall);
+        }
+
+        [Fact]
+        public async Task WriteLoopSendsALargeBodyAndTheMessagesQueuedAfterItInOrder_GH2208()
+        {
+            const int MaxBodyPayloadBytes = 131072 - 8;
+            byte[] largeBody = GetBody(4 * MaxBodyPayloadBytes);
+            var frames = new List<OutgoingFrame>
+            {
+                CreateFrame(ReadOnlySequenceFactory.CreateSegmented(largeBody, 64 * 1024), MaxBodyPayloadBytes)
+            };
+            for (int i = 0; i < 16; i++)
+            {
+                frames.Add(CreateFrame(new ReadOnlySequence<byte>(GetBody(i + 1)), MaxBodyPayloadBytes));
+            }
+
+            using var expected = new MemoryStream();
+            PipeWriter expectedWriter = PipeWriter.Create(expected, new StreamPipeWriterOptions(leaveOpen: true));
+            foreach (OutgoingFrame frame in frames)
+            {
+                WriteAll(frame, expectedWriter);
+            }
+            await expectedWriter.CompleteAsync();
+
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                var endpoint = new AmqpTcpEndpoint(IPAddress.Loopback.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port);
+                Task<TcpClient> accept = listener.AcceptTcpClientAsync();
+                SocketFrameHandler handler = await SocketFrameHandler.CreateAsync(endpoint,
+                    ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None);
+                using TcpClient peer = await accept;
+                try
+                {
+                    foreach (OutgoingFrame frame in frames)
+                    {
+                        await handler.WriteAsync(frame, CancellationToken.None);
+                    }
+
+                    var received = new byte[expected.Length];
+                    int count = 0;
+                    // Closing the peer is what ends a stuck read on .NET Framework, which ignores the token.
+                    using var readTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    using CancellationTokenRegistration closePeer = readTimeout.Token.Register(() => peer.Close());
+                    NetworkStream stream = peer.GetStream();
+                    while (count < received.Length)
+                    {
+                        int n = await stream.ReadAsync(received, count, received.Length - count, readTimeout.Token);
+                        Assert.True(n > 0, "the peer's connection closed early");
+                        count += n;
+                    }
+
+                    Assert.Equal(expected.ToArray(), received);
+                }
+                finally
+                {
+                    await handler.CloseAsync(CancellationToken.None);
+                }
+            }
+            finally
+            {
+                listener.Stop();
+            }
         }
 
         private static OutgoingFrame CreateFrame(ReadOnlySequence<byte> body, int maxBodyPayloadBytes,
@@ -258,10 +333,45 @@ namespace Test.Unit
                 Channel, maxBodyPayloadBytes, totalSize);
         }
 
-        private static async Task<byte[]> WriteToArray(OutgoingFrame frame)
+        // The write loop's flush policy, applied to one message. Disposes the frame.
+        private static async Task WriteLikeTheWriteLoopAsync(OutgoingFrame frame, PipeWriter writer)
+        {
+            try
+            {
+                int unflushedBytes = 0;
+                OutgoingFrame.Cursor cursor = default;
+                bool framesRemain;
+                do
+                {
+                    framesRemain = frame.WriteNext(writer, ref cursor, out int bytesWritten);
+                    unflushedBytes += bytesWritten;
+                    if (unflushedBytes >= SocketFrameHandler.FlushThresholdBytes)
+                    {
+                        await writer.FlushAsync();
+                        unflushedBytes = 0;
+                    }
+                }
+                while (framesRemain);
+                await writer.FlushAsync();
+            }
+            finally
+            {
+                frame.Dispose();
+            }
+        }
+
+        private static void WriteAll(OutgoingFrame frame, IBufferWriter<byte> writer)
+        {
+            OutgoingFrame.Cursor cursor = default;
+            while (frame.WriteNext(writer, ref cursor, out _))
+            {
+            }
+        }
+
+        private static byte[] WriteToArray(OutgoingFrame frame)
         {
             var pipe = new Pipe();
-            await frame.WriteToAsync(pipe.Writer, async () => await pipe.Writer.FlushAsync());
+            WriteAll(frame, pipe.Writer);
             pipe.Writer.Complete();
 
             Assert.True(pipe.Reader.TryRead(out ReadResult result));

@@ -44,6 +44,9 @@ namespace RabbitMQ.Client.Impl
 {
     internal sealed class SocketFrameHandler : IFrameHandler
     {
+        // The pipe holds a copy of every frame written since the last flush.
+        internal const int FlushThresholdBytes = 64 * 1024;
+
         private readonly AmqpTcpEndpoint _amqpTcpEndpoint;
         private readonly ITcpClient _socket;
         // Captured once: the write loop can close the socket while tracing and shutdown handlers read them. #2108
@@ -56,7 +59,6 @@ namespace RabbitMQ.Client.Impl
         private readonly SemaphoreSlim _closingSemaphore = new SemaphoreSlim(1, 1);
 
         private readonly PipeWriter _pipeWriter;
-        private readonly Func<ValueTask> _flushPipeAsync;
         private readonly PipeReader _pipeReader;
         private Task? _writerTask;
         private volatile Exception? _writeLoopException;
@@ -95,7 +97,6 @@ namespace RabbitMQ.Client.Impl
             _channelReader = channel.Reader;
 
             _pipeWriter = PipeWriter.Create(stream);
-            _flushPipeAsync = FlushPipeAsync;
             _pipeReader = PipeReader.Create(stream);
         }
 
@@ -395,16 +396,30 @@ namespace RabbitMQ.Client.Impl
         {
             try
             {
+                // The only flush sites: the threshold, which bounds a large body, and an empty channel, which
+                // sends small messages queued together in one flush.
+                int unflushedBytes = 0;
                 while (await _channelReader.WaitToReadAsync().ConfigureAwait(false))
                 {
                     while (_channelReader.TryRead(out OutgoingFrame frames))
                     {
                         try
                         {
-                            await frames.WriteToAsync(_pipeWriter, _flushPipeAsync)
-                                .ConfigureAwait(false);
-                            await FlushPipeAsync()
-                                .ConfigureAwait(false);
+                            OutgoingFrame.Cursor cursor = default;
+                            bool framesRemain;
+                            do
+                            {
+                                framesRemain = frames.WriteNext(_pipeWriter, ref cursor, out int bytesWritten);
+                                unflushedBytes += bytesWritten;
+                                if (unflushedBytes >= FlushThresholdBytes)
+                                {
+                                    await FlushPipeAsync()
+                                        .ConfigureAwait(false);
+                                    unflushedBytes = 0;
+                                }
+                            }
+                            while (framesRemain);
+
                             RabbitMqClientEventSource.Log.CommandSent(frames.Size);
                         }
                         finally
@@ -413,8 +428,12 @@ namespace RabbitMQ.Client.Impl
                         }
                     }
 
-                    await FlushPipeAsync()
-                        .ConfigureAwait(false);
+                    if (unflushedBytes > 0)
+                    {
+                        await FlushPipeAsync()
+                            .ConfigureAwait(false);
+                        unflushedBytes = 0;
+                    }
                 }
             }
             catch (Exception ex)
