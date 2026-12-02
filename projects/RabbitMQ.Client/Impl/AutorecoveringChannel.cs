@@ -572,7 +572,7 @@ namespace RabbitMQ.Client.Impl
         {
             await InnerChannel.ExchangeDeleteAsync(exchange, ifUnused, noWait, cancellationToken)
                 .ConfigureAwait(false);
-            await _connection.DeleteRecordedExchangeAsync(exchange, recordedEntitiesSemaphoreHeld: false, cancellationToken)
+            await _connection.DeleteRecordedExchangeAsync(exchange, ifUnused, recordedEntitiesSemaphoreHeld: false, cancellationToken)
                 .ConfigureAwait(false);
         }
 

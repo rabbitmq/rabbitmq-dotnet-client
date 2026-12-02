@@ -44,14 +44,45 @@ namespace RabbitMQ.Client.Impl
         public static decimal ReadDecimal(ReadOnlySpan<byte> span)
         {
             byte scale = span[0];
-            if (scale > 28)
+            uint unsignedMantissa = NetworkOrderDeserializer.ReadUInt32(span.Slice(1));
+            if (scale > MaxDecimalScale)
             {
-                ThrowInvalidDecimalScale(scale);
+                return RoundToMaxDecimalScale(unsignedMantissa, scale);
             }
 
-            uint unsignedMantissa = NetworkOrderDeserializer.ReadUInt32(span.Slice(1));
             var data = new DecimalData { Flags = ((uint)(scale << 16)) | unsignedMantissa & 0x80000000, Lo = unsignedMantissa & 0x7FFFFFFF };
             return data.Value;
+        }
+
+        private const int MaxDecimalScale = 28;
+
+        // A well-formed field finer than System.Decimal carries must not close the connection. #2188.
+        private static decimal RoundToMaxDecimalScale(uint unsignedMantissa, byte scale)
+        {
+            bool negative = (unsignedMantissa & 0x80000000) != 0;
+            long magnitude = unsignedMantissa & 0x7FFFFFFF;
+            int excess = scale - MaxDecimalScale;
+            // A 31-bit magnitude is below 10^10, so a larger excess leaves under half a unit in the last place.
+            if (excess > 10)
+            {
+                return 0m;
+            }
+
+            long divisor = 1;
+            for (int i = 0; i < excess; i++)
+            {
+                divisor *= 10;
+            }
+
+            // Half to even, done on integers so every target framework rounds the same way.
+            long quotient = Math.DivRem(magnitude, divisor, out long remainder);
+            long twice = remainder * 2;
+            if (twice > divisor || (twice == divisor && (quotient & 1) == 1))
+            {
+                quotient++;
+            }
+
+            return quotient == 0 ? 0m : new decimal((int)quotient, 0, 0, negative, MaxDecimalScale);
         }
 
         // Matches the Java client's MAX_FIELD_VALUE_NESTING_DEPTH.
@@ -326,9 +357,6 @@ namespace RabbitMQ.Client.Impl
 
         private static int ThrowInvalidTableValue(char type)
             => throw new SyntaxErrorException($"Unrecognised type in table: {type}");
-
-        private static void ThrowInvalidDecimalScale(int scale)
-            => throw new SyntaxErrorException($"Unrepresentable AMQP decimal table field: scale={scale}");
 
         private static void ThrowFieldValueNestingTooDeep()
             => throw new SyntaxErrorException($"Field tables and arrays nested more than {MaxFieldValueNestingDepth} levels deep");
