@@ -94,6 +94,8 @@ namespace RabbitMQ.Client
                 return;
             }
 
+            // See TraceProviderBuilderExtensions.OpenTelemetryContextExtractor.
+            Baggage.Current = default;
             PropagationContext parentContext = Propagators.DefaultTextMapPropagator.Extract(default, carrier,
                 (c, key) =>
                 {
