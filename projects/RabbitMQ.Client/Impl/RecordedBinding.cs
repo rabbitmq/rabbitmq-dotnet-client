@@ -31,6 +31,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -160,7 +162,10 @@ namespace RabbitMQ.Client.Impl
 
         public override string ToString()
         {
-            return $"{nameof(RecordedBinding)}: isQueueBinding = '{_isQueueBinding}', source = '{_isQueueBinding}', destination = '{_destination}', routingKey = '{_routingKey}', arguments = '{_arguments}'";
+            return $"{nameof(RecordedBinding)}: isQueueBinding = '{_isQueueBinding}', source = '{_source}', destination = '{_destination}', routingKey = '{_routingKey}', arguments = '{FormatArguments(_arguments)}'";
         }
+
+        private static string FormatArguments(IDictionary<string, object?>? arguments)
+            => arguments is null ? "" : string.Join(", ", arguments.Select(kv => $"{kv.Key}={(kv.Value is byte[] b ? Encoding.UTF8.GetString(b) : kv.Value)}"));
     }
 }

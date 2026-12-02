@@ -637,7 +637,7 @@ namespace RabbitMQ.Client.Impl
                 {
                     foreach (RecordedBinding b in _recordedBindings.ToArray())
                     {
-                        if (b.Destination == oldName)
+                        if (b.IsQueueBinding && b.Destination == oldName)
                         {
                             _recordedBindings.Remove(b);
                             _recordedBindings.Add(new RecordedBinding(newName, b));
