@@ -15,4 +15,6 @@ jobs:
   call-publish-nuget:
     uses: ./.github/workflows/publish-nuget.yaml
     needs: call-build-test
-    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write
