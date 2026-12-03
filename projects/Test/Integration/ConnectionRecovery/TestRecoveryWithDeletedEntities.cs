@@ -220,5 +220,93 @@ namespace Test.Integration.ConnectionRecovery
             await CloseAndWaitForRecoveryAsync();
             Assert.True(_channel.IsOpen);
         }
+
+        [Fact]
+        public async Task DeletingAnExchangeForgetsTheBindingsItIsTheSourceOf_GH2180()
+        {
+            string exchangeName = GenerateExchangeName();
+            await _channel.ExchangeDeclareAsync(exchangeName, ExchangeType.Direct);
+            string queueName = (await _channel.QueueDeclareAsync("", false, true, false)).QueueName;
+            await _channel.QueueBindAsync(queueName, exchangeName, routingKey: "key");
+            var autorecoveringConn = (AutorecoveringConnection)_conn;
+            Assert.Equal(1, autorecoveringConn.RecordedBindingsCount);
+
+            await _channel.ExchangeDeleteAsync(exchangeName);
+
+            Assert.Equal(0, autorecoveringConn.RecordedBindingsCount);
+            // Replaying the binding would fail with NOT_FOUND on every attempt.
+            await CloseAndWaitForRecoveryAsync();
+            Assert.True(_channel.IsOpen);
+        }
+
+        [Fact]
+        public async Task DeletingAnExchangeKeepsTheBindingsOfAQueueWithTheSameName_GH2181()
+        {
+            string sharedName = GenerateQueueName();
+            string exchangeName = GenerateExchangeName();
+            await _channel.ExchangeDeclareAsync(exchangeName, ExchangeType.Direct);
+            await _channel.QueueDeclareAsync(sharedName, false, true, false);
+            await _channel.QueueBindAsync(sharedName, exchangeName, routingKey: "key");
+            var autorecoveringConn = (AutorecoveringConnection)_conn;
+
+            await _channel.ExchangeDeclareAsync(sharedName, ExchangeType.Direct);
+            await _channel.ExchangeDeleteAsync(sharedName);
+
+            Assert.Equal(1, autorecoveringConn.RecordedBindingsCount);
+            await CloseAndWaitForRecoveryAsync();
+            await _channel.BasicPublishAsync(exchangeName, "key", new byte[] { 1 });
+            Assert.NotNull(await _channel.BasicGetAsync(sharedName, autoAck: true));
+            await _channel.ExchangeDeleteAsync(exchangeName);
+        }
+
+        [Fact]
+        public async Task AnIfUnusedExchangeDeleteKeepsTheBindingsItIsTheSourceOf_GH2180()
+        {
+            string exchangeName = GenerateExchangeName();
+            await _channel.ExchangeDeclareAsync(exchangeName, ExchangeType.Direct);
+            string queueName = (await _channel.QueueDeclareAsync("", false, true, false)).QueueName;
+            await _channel.QueueBindAsync(queueName, exchangeName, routingKey: "key");
+            var autorecoveringConn = (AutorecoveringConnection)_conn;
+
+            // The broker refuses after the client has recorded the delete, because the exchange is in use.
+            IChannel ch = await _conn.CreateChannelAsync(_createChannelOptions);
+            var refused = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ch.ChannelShutdownAsync += (_, _) =>
+            {
+                refused.TrySetResult(true);
+                return Task.CompletedTask;
+            };
+            await ch.ExchangeDeleteAsync(exchangeName, ifUnused: true, noWait: true);
+            // Disposing before the broker's channel.close arrives fails the whole connection.
+            await WaitAsync(refused, "channel refused");
+
+            Assert.Equal(1, autorecoveringConn.RecordedBindingsCount);
+            await ch.DisposeAsync();
+            await _channel.ExchangeDeleteAsync(exchangeName);
+        }
+
+        [Fact]
+        public async Task DeletingAQueueKeepsTheBindingsOfAnExchangeWithTheSameName_GH2181()
+        {
+            string sharedName = GenerateExchangeName();
+            string sourceName = GenerateExchangeName();
+            await _channel.ExchangeDeclareAsync(sourceName, ExchangeType.Direct);
+            await _channel.ExchangeDeclareAsync(sharedName, ExchangeType.Direct);
+            await _channel.ExchangeBindAsync(sharedName, sourceName, routingKey: "key");
+            var autorecoveringConn = (AutorecoveringConnection)_conn;
+
+            await _channel.QueueDeclareAsync(sharedName, false, true, false);
+            await _channel.QueueDeleteAsync(sharedName);
+
+            // An auto-delete queue losing its last consumer runs the same match.
+            await _channel.QueueDeclareAsync(sharedName, false, true, autoDelete: true);
+            var consumer = new AsyncEventingBasicConsumer(_channel);
+            string consumerTag = await _channel.BasicConsumeAsync(sharedName, true, consumer);
+            await _channel.BasicCancelAsync(consumerTag);
+
+            Assert.Equal(1, autorecoveringConn.RecordedBindingsCount);
+            await _channel.ExchangeDeleteAsync(sharedName);
+            await _channel.ExchangeDeleteAsync(sourceName);
+        }
     }
 }

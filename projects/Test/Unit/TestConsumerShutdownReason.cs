@@ -72,7 +72,7 @@ namespace Test.Unit
         public async Task RegistrationDuringShutdownDoesNotClearTheReason_GH2006()
         {
             // An already-cancelled token proves only that the guard is present; the reachable
-            // interleaving it is meant to cover is #2016.
+            // interleaving it is meant to cover is in TestConsumerStateConcurrency (#2016).
             var consumer = new AsyncDefaultBasicConsumer(channel: null);
             using var quiesced = new CancellationTokenSource();
             quiesced.Cancel();

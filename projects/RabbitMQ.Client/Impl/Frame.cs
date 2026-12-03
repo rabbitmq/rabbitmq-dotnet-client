@@ -605,14 +605,22 @@ namespace RabbitMQ.Client.Impl
 
             frame.Type = (FrameType)firstByte;
             frame.Channel = NetworkOrderDeserializer.ReadUInt16(buffer.Slice(1));
-            int payloadSize = NetworkOrderDeserializer.ReadInt32(buffer.Slice(3));
-            if ((maxInboundMessageBodySize > 0) && (payloadSize > maxInboundMessageBodySize))
+            const int EndMarkerLength = 1;
+            // The size field is unsigned; read as int, 2 GiB and above passed the limit as negative. #2189.
+            uint wireSize = (uint)NetworkOrderDeserializer.ReadInt32(buffer.Slice(3));
+            if (wireSize > CommandAssembler.MaxArrayOfBytesSize - EndMarkerLength)
             {
-                string msg = $"Frame payload size '{payloadSize}' exceeds maximum of '{maxInboundMessageBodySize}' bytes";
+                string msg = $"Frame payload size '{wireSize}' exceeds the largest buffer the client can allocate";
                 throw new MalformedFrameException(message: msg, canShutdownCleanly: false);
             }
 
-            const int EndMarkerLength = 1;
+            if ((maxInboundMessageBodySize > 0) && (wireSize > maxInboundMessageBodySize))
+            {
+                string msg = $"Frame payload size '{wireSize}' exceeds maximum of '{maxInboundMessageBodySize}' bytes";
+                throw new MalformedFrameException(message: msg, canShutdownCleanly: false);
+            }
+
+            int payloadSize = (int)wireSize;
             // Is returned by InboundFrame.ReturnPayload in Connection.MainLoopIteration
             int readSize = payloadSize + EndMarkerLength;
 
