@@ -56,11 +56,19 @@ namespace RabbitMQ.Client.Impl
             {
                 PooledBodySegment first = CopyChunk(ref body, 0);
                 PooledBodySegment last = first;
-                while (!body.IsEmpty)
+                try
                 {
-                    PooledBodySegment next = CopyChunk(ref body, last.RunningIndex + last.Memory.Length);
-                    last.Next = next;
-                    last = next;
+                    while (!body.IsEmpty)
+                    {
+                        PooledBodySegment next = CopyChunk(ref body, last.RunningIndex + last.Memory.Length);
+                        last.Next = next;
+                        last = next;
+                    }
+                }
+                catch
+                {
+                    first.Dispose();
+                    throw;
                 }
 
                 owner = first;
@@ -72,7 +80,16 @@ namespace RabbitMQ.Client.Impl
                 int length = body.Length > ChunkSize ? ChunkSize : (int)body.Length;
                 byte[] array = ArrayPool<byte>.Shared.Rent(ChunkSize);
                 ReadOnlySequence<byte> chunk = body.Slice(0, length);
-                chunk.CopyTo(array);
+                try
+                {
+                    chunk.CopyTo(array);
+                }
+                catch
+                {
+                    ArrayPool<byte>.Shared.Return(array);
+                    throw;
+                }
+
                 body = body.Slice(chunk.End);
                 return new PooledBodySegment(array, length, runningIndex);
             }

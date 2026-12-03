@@ -237,16 +237,15 @@ namespace RabbitMQ.Client.Impl
 
             if (bodyOwner is null)
             {
-                // Packs method, header, and body frames into a single buffer. The body is copied
-                // into the buffer because the caller retains ownership of the ReadOnlyMemory<byte>.
+                // The caller keeps the body, so it is copied: into one pooled buffer with the method
+                // and header frames, or into pooled chunks when the frames would not fit one chunk.
                 int bodyLength = body.Length;
                 int remainingBodyBytes = bodyLength;
                 int size = GetTotalFrameSetSize(framingSize, bodyLength, maxBodyPayloadBytes);
 
                 if (size > PooledBodySegment.ChunkSize && bodyLength != 0)
                 {
-                    ReadOnlySequence<byte> pooledBody = PooledBodySegment.CopyFrom(new ReadOnlySequence<byte>(body), out IDisposable pooledOwner);
-                    return SerializeWithBodyOwner(ref method, ref header, pooledBody, pooledOwner, channelNumber, maxBodyPayloadBytes, framingSize, size);
+                    return SerializeCopyingBodyIntoChunks(ref method, ref header, new ReadOnlySequence<byte>(body), channelNumber, maxBodyPayloadBytes, framingSize, size);
                 }
 
                 // Will be returned by SocketFrameWriter.WriteLoop
@@ -319,10 +318,9 @@ namespace RabbitMQ.Client.Impl
 
             if (bodyOwner is null)
             {
-                if (totalSize > PooledBodySegment.ChunkSize)
+                if (totalSize > PooledBodySegment.ChunkSize && bodyLength != 0)
                 {
-                    ReadOnlySequence<byte> pooledBody = PooledBodySegment.CopyFrom(body, out IDisposable pooledOwner);
-                    return SerializeWithBodyOwner(ref method, ref header, pooledBody, pooledOwner, channelNumber, maxBodyPayloadBytes, framingSize, totalSize);
+                    return SerializeCopyingBodyIntoChunks(ref method, ref header, body, channelNumber, maxBodyPayloadBytes, framingSize, totalSize);
                 }
 
                 // Will be returned by SocketFrameWriter.WriteLoop
@@ -349,19 +347,33 @@ namespace RabbitMQ.Client.Impl
             }
         }
 
+        // The method and header are written first: they can throw (a short string over 255 bytes), and
+        // nothing returns the chunks of a body copied before that.
+        private static OutgoingFrame SerializeCopyingBodyIntoChunks<TMethod, THeader>(ref TMethod method, ref THeader header, ReadOnlySequence<byte> body, ushort channelNumber, int maxBodyPayloadBytes, int framingSize, int totalSize)
+            where TMethod : struct, IOutgoingAmqpMethod
+            where THeader : IAmqpHeader
+        {
+            byte[] buffer = WriteMethodAndHeader(ref method, ref header, channelNumber, framingSize, (int)body.Length);
+            ReadOnlySequence<byte> pooledBody;
+            IDisposable pooledOwner;
+            try
+            {
+                pooledBody = PooledBodySegment.CopyFrom(body, out pooledOwner);
+            }
+            catch
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+                throw;
+            }
+
+            return new OutgoingFrame(buffer, framingSize, pooledBody, pooledOwner, channelNumber, maxBodyPayloadBytes, totalSize);
+        }
+
         private static OutgoingFrame SerializeWithBodyOwner<TMethod, THeader>(ref TMethod method, ref THeader header, ReadOnlySequence<byte> body, IDisposable bodyOwner, ushort channelNumber, int maxBodyPayloadBytes, int framingSize, int totalSize)
             where TMethod : struct, IOutgoingAmqpMethod
             where THeader : IAmqpHeader
         {
-            // Rent a smaller buffer exclusively for the Method and Header
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(framingSize);
-            Span<byte> bufferSpan = buffer.AsSpan(0, framingSize);
-
-            int offset = Method.WriteTo(bufferSpan, channelNumber, ref method);
-            offset += Header.WriteTo(bufferSpan.Slice(offset), channelNumber, ref header, (int)body.Length);
-
-            System.Diagnostics.Debug.Assert(offset == framingSize, $"Serialized to wrong size, expect {framingSize}, offset {offset}");
-
+            byte[] buffer = WriteMethodAndHeader(ref method, ref header, channelNumber, framingSize, (int)body.Length);
             return new OutgoingFrame(
                 buffer,
                 framingSize,
@@ -370,6 +382,27 @@ namespace RabbitMQ.Client.Impl
                 channelNumber,
                 maxBodyPayloadBytes,
                 totalSize);
+        }
+
+        // A buffer exclusively for the method and header frames; returned to the pool if writing them throws.
+        private static byte[] WriteMethodAndHeader<TMethod, THeader>(ref TMethod method, ref THeader header, ushort channelNumber, int framingSize, int bodyLength)
+            where TMethod : struct, IOutgoingAmqpMethod
+            where THeader : IAmqpHeader
+        {
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(framingSize);
+            try
+            {
+                Span<byte> bufferSpan = buffer.AsSpan(0, framingSize);
+                int offset = Method.WriteTo(bufferSpan, channelNumber, ref method);
+                offset += Header.WriteTo(bufferSpan.Slice(offset), channelNumber, ref header, bodyLength);
+                System.Diagnostics.Debug.Assert(offset == framingSize, $"Serialized to wrong size, expect {framingSize}, offset {offset}");
+                return buffer;
+            }
+            catch
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+                throw;
+            }
         }
 
         /// <summary>

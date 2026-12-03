@@ -99,6 +99,37 @@ namespace Test.Unit
         }
 
         [Theory]
+        [InlineData(0, false, false)]
+        [InlineData(1, true, false)]
+        [InlineData(0, false, true)]
+        [InlineData(1, true, true)]
+        public void OnlyAFrameSetOverOneChunkIsCopiedIntoChunks_GH2167(int bytesOverChunk, bool chunked, bool segmented)
+        {
+            var emptyMethod = new BasicPublish(Exchange, RoutingKey, false, false);
+            var emptyHeader = new BasicProperties();
+            int framingSize;
+            using (OutgoingFrame empty = Framing.SerializeToFrames(ref emptyMethod, ref emptyHeader, ReadOnlyMemory<byte>.Empty, null, Channel, int.MaxValue))
+            {
+                framingSize = empty.Size;
+            }
+
+            // One body frame adds its 7-byte header and end marker.
+            byte[] body = GetBody(64 * 1024 - framingSize - 8 + bytesOverChunk);
+            ReadOnlySequence<byte> sequence = segmented
+                ? ReadOnlySequenceFactory.CreateSegmented(body, 10_000)
+                : new ReadOnlySequence<byte>(body);
+            var method = new BasicPublish(Exchange, RoutingKey, false, false);
+            var header = new BasicProperties();
+
+            using OutgoingFrame frame = Framing.SerializeToFrames(ref method, ref header, sequence, null, Channel, int.MaxValue);
+
+            Assert.Equal(64 * 1024 + bytesOverChunk, frame.Size);
+            // Only the chunked copy hands the frame an owner, the chain of pooled chunks.
+            object owner = typeof(OutgoingFrame).GetField("_bodyOwner", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(frame);
+            Assert.Equal(chunked, owner is not null);
+        }
+
+        [Theory]
         [InlineData(64, 16, 4)]
         [InlineData(70, 7, 16)]
         public async Task SizeMatchesTheNumberOfBytesWrittenOnBothPaths(int bodyLength, int segmentSize, int maxBodyPayloadBytes)
