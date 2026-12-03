@@ -112,8 +112,8 @@ namespace RabbitMQ.Client.Impl
 
         /// <summary>
         /// A message body must be addressable with an <see cref="int"/>, both because that is the
-        /// limit of a single AMQP content header and because the set of frames used to send it is
-        /// allocated as one contiguous block. Ownership of <paramref name="bodyOwner"/> has already
+        /// limit of a single AMQP content header and because the size of the set of frames used to
+        /// send it is an <see cref="int"/>. Ownership of <paramref name="bodyOwner"/> has already
         /// been transferred by the caller, so it has to be disposed here when the body is rejected.
         /// A stricter total-frame-set-size check in <see cref="Framing.GetTotalFrameSetSize"/> guards further downstream.
         /// This check is kept here as well so an oversize body is rejected synchronously, before a publisher confirmation sequence number is consumed.

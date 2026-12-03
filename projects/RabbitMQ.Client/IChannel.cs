@@ -299,8 +299,8 @@ namespace RabbitMQ.Client
         /// </para>
         /// <para>
         /// Passing <c>null</c> for <paramref name="bodyOwner"/> is permitted, but the body is then
-        /// copied into a single pooled buffer instead of being written directly from the supplied
-        /// segments, which forgoes the zero-copy benefit of this overload.
+        /// copied into pooled buffers before this method returns, instead of being written directly
+        /// from the supplied segments, which forgoes the zero-copy benefit of this overload.
         /// </para>
         /// </remarks>
         ValueTask BasicPublishAsync<TProperties>(string exchange, string routingKey,
@@ -330,8 +330,8 @@ namespace RabbitMQ.Client
         /// </para>
         /// <para>
         /// Passing <c>null</c> for <paramref name="bodyOwner"/> is permitted, but the body is then
-        /// copied into a single pooled buffer instead of being written directly from the supplied
-        /// segments, which forgoes the zero-copy benefit of this overload.
+        /// copied into pooled buffers before this method returns, instead of being written directly
+        /// from the supplied segments, which forgoes the zero-copy benefit of this overload.
         /// </para>
         /// </remarks>
         ValueTask BasicPublishAsync<TProperties>(CachedString exchange, CachedString routingKey,
