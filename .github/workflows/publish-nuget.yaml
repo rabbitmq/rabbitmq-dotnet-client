@@ -2,9 +2,6 @@ name: publish-nuget
 
 on:
   workflow_call:
-    secrets:
-      NUGET_API_KEY:
-        required: true
 
 permissions:
   contents: read
@@ -12,6 +9,10 @@ permissions:
 jobs:
   publish-nuget:
     runs-on: windows-latest
+    environment: nuget-release
+    permissions:
+      contents: read
+      id-token: write
     steps:
       # The PDB checksums must match the LF files SourceLink serves; autocrlf false would still give
       # CRLF here, through core.eol's Windows default. #2145.
@@ -40,5 +41,12 @@ jobs:
           if ($crlf) { $crlf; exit 1 }
           dotnet tool restore
           dotnet meziantou.validate-nuget-package (Get-ChildItem ${{ github.workspace }}\packages\RabbitMQ.Client.7.*.nupkg).FullName --excluded-rules PackageIdAvailableOnNuGetOrg --only-report-errors
-      - name: Publish to NuGet
-        run: dotnet nuget push --skip-duplicate --api-key ${{ secrets.NUGET_API_KEY }} --source 'https://api.nuget.org/v3/index.json' ${{ github.workspace }}\packages\RabbitMQ.Client.7.*.nupkg
+      - name: NuGet Trusted Publishing login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: nuget-login
+        with:
+          user: RabbitMQ
+      - name: Publish to NuGet.org
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push --skip-duplicate --api-key $env:NUGET_API_KEY --source 'https://api.nuget.org/v3/index.json' ${{ github.workspace }}\packages\RabbitMQ.Client.7.*.nupkg

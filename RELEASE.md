@@ -78,6 +78,14 @@ gh pr list --repo rabbitmq/rabbitmq-dotnet-client \
 * Create the release as a draft with the notes file as its body: `gh release create vX.Y.Z --draft --notes-file docs/release-notes/X.Y.Z.md`, append the generated changelog links with `gh release edit`, then publish. Publishing triggers the NuGet push, so the body has to be finished first
 * GitHub actions will build and publish the release to NuGet
 
+The push uses nuget.org [Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing). `publish-nuget.yaml` runs in the `nuget-release` environment, which allows only `v*` tags. The Trusted Publishing policy is owned by the `RabbitMQ` account on nuget.org, with repository `rabbitmq/rabbitmq-dotnet-client`, workflow file `publish-nuget.yaml` and environment `nuget-release`. The `user:` input of the `NuGet/login` step must be the account that created the policy, not its owner.
+
+The push breaks until the policy is updated to match if the workflow file or the environment is renamed, if the push job moves out of `publish-nuget.yaml` (nuget.org matches the file that holds the job), or if the policy's creator changes.
+
+A new or edited policy stays temporary until its first successful use and expires after 7 days without one. Before the first release after creating or editing it, check on nuget.org that it is active, and renew it if not.
+
+After the first release published this way, delete the `NUGET_API_KEY` repository secret and revoke that key on nuget.org.
+
 ### `RabbitMQ.Client.OpenTelemetry` prerelease
 
 The OpenTelemetry package takes its version from `otel-` tags, and the release workflow does not publish it: it pushes only `RabbitMQ.Client`. The package depends on whatever `RabbitMQ.Client` version MinVer computes when it is packed, so pack it at the `vX.Y.Z` commit. Packed from any other commit it depends on a prerelease client, which NuGet rejects for a stable package (NU5104).
