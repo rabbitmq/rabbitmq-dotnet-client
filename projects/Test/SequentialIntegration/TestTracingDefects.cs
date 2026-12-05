@@ -347,6 +347,116 @@ namespace Test.SequentialIntegration
                 => _inner.ExtractBaggage(carrier, getter);
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task AThrowingActivityStartedDoesNotStopADeliveryOrAFetch_GH2198(bool throwOnSample)
+        {
+            using ActivityListener throwing = CreateThrowingStartListener(throwOnSample);
+            string queueName = GenerateQueueName();
+            ConnectionFactory cf = CreateConnectionFactory();
+            cf.TracingOptions = new ConnectionTracingOptions { UseRoutingKeyAsOperationName = false };
+            await using IConnection conn = await cf.CreateConnectionAsync();
+            await using IChannel ch = await conn.CreateChannelAsync();
+            await ch.QueueDeclareAsync(queueName, durable: false, exclusive: true, autoDelete: false);
+
+            await ch.BasicPublishAsync("", queueName, Encoding.UTF8.GetBytes("fetched"));
+            BasicGetResult fetched = await ch.BasicGetAsync(queueName, autoAck: true);
+            Assert.NotNull(fetched);
+
+            var consumer = new AsyncEventingBasicConsumer(ch);
+            var receivedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            consumer.ReceivedAsync += (_, _) =>
+            {
+                receivedTcs.TrySetResult(true);
+                return Task.CompletedTask;
+            };
+            await ch.BasicConsumeAsync(queueName, autoAck: true, consumer: consumer);
+            await ch.BasicPublishAsync("", queueName, Encoding.UTF8.GetBytes("delivered"));
+            await receivedTcs.Task.WaitAsync(WaitSpan);
+            Assert.True(await receivedTcs.Task);
+            Assert.True(conn.IsOpen);
+            Assert.True(ch.IsOpen);
+        }
+
+        [Fact]
+        public async Task AThrowingActivityStoppedDoesNotReparentLaterDeliveries_GH2198()
+        {
+            var stoppedOnce = new SemaphoreSlim(0, 1);
+            using var throwing = new ActivityListener
+            {
+                ShouldListenTo = source => source.Name == RabbitMQActivitySource.SubscriberSourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = activity =>
+                {
+                    if (activity.OperationName == "deliver" && stoppedOnce.CurrentCount == 0)
+                    {
+                        stoppedOnce.Release();
+                        throw new InvalidOperationException("ActivityStopped bug");
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(throwing);
+
+            string queueName = GenerateQueueName();
+            ConnectionFactory cf = CreateConnectionFactory();
+            cf.TracingOptions = new ConnectionTracingOptions { UseRoutingKeyAsOperationName = false };
+            await using IConnection conn = await cf.CreateConnectionAsync();
+            await using IChannel ch = await conn.CreateChannelAsync();
+            await ch.QueueDeclareAsync(queueName, durable: false, exclusive: true, autoDelete: false);
+
+            var consumer = new AsyncEventingBasicConsumer(ch);
+            var received = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Activity secondDeliverCurrent = null;
+            int count = 0;
+            consumer.ReceivedAsync += (_, _) =>
+            {
+                int n = Interlocked.Increment(ref count);
+                if (n == 2)
+                {
+                    secondDeliverCurrent = Activity.Current;
+                    received.TrySetResult(2);
+                }
+
+                return Task.CompletedTask;
+            };
+            await ch.BasicConsumeAsync(queueName, autoAck: true, consumer: consumer);
+            await ch.BasicPublishAsync("", queueName, Encoding.UTF8.GetBytes("first"));
+            await stoppedOnce.WaitAsync(WaitSpan);
+            await ch.BasicPublishAsync("", queueName, Encoding.UTF8.GetBytes("second"));
+            await received.Task.WaitAsync(WaitSpan);
+            Assert.Equal(2, await received.Task);
+            Assert.NotNull(secondDeliverCurrent);
+            Assert.Equal("deliver", secondDeliverCurrent.OperationName);
+            Assert.Null(secondDeliverCurrent.ParentId);
+        }
+
+        private static ActivityListener CreateThrowingStartListener(bool throwOnSample)
+        {
+            var listener = new ActivityListener
+            {
+                ShouldListenTo = source => source.Name == RabbitMQActivitySource.SubscriberSourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
+                {
+                    if (throwOnSample)
+                    {
+                        throw new InvalidOperationException("Sample bug");
+                    }
+
+                    return ActivitySamplingResult.AllDataAndRecorded;
+                },
+                ActivityStarted = _ =>
+                {
+                    if (false == throwOnSample)
+                    {
+                        throw new InvalidOperationException("ActivityStarted bug");
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(listener);
+            return listener;
+        }
+
 #pragma warning disable CS0618 // the process-wide options are the only ones a running publish can see change
         [Fact]
         public async Task APublishSpanCarriesBothSizeAttributesOrNeither_GH2154()
