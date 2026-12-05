@@ -1228,14 +1228,20 @@ namespace RabbitMQ.Client.Impl
                     BasicGetResult? result = await k;
 
                     // Resolve once for this operation and only after the listener gate, so a
-                    // no-listener get pays nothing.
-                    using Activity? activity = RabbitMQActivitySource.SubscriberHasListeners
+                    // no-listener get pays nothing. SafeDispose: ActivityStopped must not lose
+                    // an already-fetched (and possibly auto-acked) result. #2198.
+                    Activity? activity = RabbitMQActivitySource.SubscriberHasListeners
                         ? BasicGetActivity(queue, result)
                         : null;
-
-                    activity?.SetStartTime(k.StartTime);
-
-                    return result;
+                    try
+                    {
+                        activity?.SetStartTime(k.StartTime);
+                        return result;
+                    }
+                    finally
+                    {
+                        RabbitMQActivitySource.SafeDispose(activity);
+                    }
                 }
                 catch (OperationCanceledException)
                 {
