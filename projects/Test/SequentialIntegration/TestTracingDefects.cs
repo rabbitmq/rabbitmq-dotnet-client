@@ -366,8 +366,10 @@ namespace Test.SequentialIntegration
 
             var consumer = new AsyncEventingBasicConsumer(ch);
             var receivedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Activity callbackCurrent = null;
             consumer.ReceivedAsync += (_, _) =>
             {
+                callbackCurrent = Activity.Current;
                 receivedTcs.TrySetResult(true);
                 return Task.CompletedTask;
             };
@@ -375,6 +377,8 @@ namespace Test.SequentialIntegration
             await ch.BasicPublishAsync("", queueName, Encoding.UTF8.GetBytes("delivered"));
             await receivedTcs.Task.WaitAsync(WaitSpan);
             Assert.True(await receivedTcs.Task);
+            // A span left Current by the failed start would parent every later delivery on this loop.
+            Assert.Null(callbackCurrent);
             Assert.True(conn.IsOpen);
             Assert.True(ch.IsOpen);
         }
@@ -383,13 +387,14 @@ namespace Test.SequentialIntegration
         public async Task AThrowingActivityStoppedDoesNotReparentLaterDeliveries_GH2198()
         {
             var stoppedOnce = new SemaphoreSlim(0, 1);
+            int thrown = 0;
             using var throwing = new ActivityListener
             {
                 ShouldListenTo = source => source.Name == RabbitMQActivitySource.SubscriberSourceName,
                 Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
                 ActivityStopped = activity =>
                 {
-                    if (activity.OperationName == "deliver" && stoppedOnce.CurrentCount == 0)
+                    if (activity.OperationName == "deliver" && Interlocked.Exchange(ref thrown, 1) == 0)
                     {
                         stoppedOnce.Release();
                         throw new InvalidOperationException("ActivityStopped bug");
@@ -422,13 +427,51 @@ namespace Test.SequentialIntegration
             };
             await ch.BasicConsumeAsync(queueName, autoAck: true, consumer: consumer);
             await ch.BasicPublishAsync("", queueName, Encoding.UTF8.GetBytes("first"));
-            await stoppedOnce.WaitAsync(WaitSpan);
+            Assert.True(await stoppedOnce.WaitAsync(WaitSpan), "the listener never threw, so this test checks nothing");
             await ch.BasicPublishAsync("", queueName, Encoding.UTF8.GetBytes("second"));
             await received.Task.WaitAsync(WaitSpan);
             Assert.Equal(2, await received.Task);
             Assert.NotNull(secondDeliverCurrent);
             Assert.Equal("deliver", secondDeliverCurrent.OperationName);
             Assert.Null(secondDeliverCurrent.ParentId);
+        }
+
+        [Fact]
+        public async Task AFailedSpanStartKeepsTheCallersSpanAsParentOfLaterSpans_GH2198()
+        {
+            using var app = new ActivitySource("Test.GH2198");
+            var tcpParents = new List<string>();
+            using var listener = new ActivityListener
+            {
+                ShouldListenTo = source => source.Name == RabbitMQActivitySource.ConnectionSourceName || source.Name == app.Name,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStarted = activity =>
+                {
+                    if (activity.OperationName == "connection attempt")
+                    {
+                        throw new InvalidOperationException("ActivityStarted bug");
+                    }
+
+                    if (activity.OperationName == "tcp connection attempt")
+                    {
+                        lock (tcpParents)
+                        {
+                            tcpParents.Add(activity.Parent?.OperationName);
+                        }
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(listener);
+
+            using (Activity request = app.StartActivity("request"))
+            {
+                Assert.NotNull(request);
+                // The tcp span starts in the same flow as the failed one, so it sees what the failure left Current.
+                await using IConnection conn = await CreateConnectionFactory().CreateConnectionAsync();
+                Assert.Same(request, Activity.Current);
+            }
+
+            Assert.Equal(new[] { "request" }, tcpParents);
         }
 
         private static ActivityListener CreateThrowingStartListener(bool throwOnSample)

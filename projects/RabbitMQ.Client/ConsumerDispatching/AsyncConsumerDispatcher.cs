@@ -31,6 +31,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                     case WorkType.Deliver:
                                         // Gate on listeners before touching _channel.TracingOptions so a delivery
                                         // pays nothing (and does not walk Session.Connection) when tracing is off.
+                                        Activity? previous = Activity.Current;
                                         Activity? activity = RabbitMQActivitySource.SubscriberHasListeners
                                             ? RabbitMQActivitySource.Deliver(work.RoutingKey!, work.Exchange!,
                                                 work.DeliveryTag, work.BasicProperties!, work.Body.Size,
@@ -74,8 +75,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                         }
                                         finally
                                         {
-                                            // ActivityStopped can throw; SafeDispose keeps the delivery. #2198.
-                                            RabbitMQActivitySource.SafeDispose(activity);
+                                            RabbitMQActivitySource.SafeDispose(activity, previous);
                                         }
                                         break;
                                     case WorkType.Cancel:

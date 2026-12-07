@@ -432,6 +432,7 @@ namespace RabbitMQ.Client
         private static Activity? StartRabbitMQActivity(this ActivitySource source, string name, ActivityKind kind,
             ActivityContext parentContext = default, IEnumerable<KeyValuePair<string, object?>>? tags = null)
         {
+            Activity? previous = Activity.Current;
             Activity? activity = null;
             try
             {
@@ -442,7 +443,7 @@ namespace RabbitMQ.Client
             catch (Exception ex)
             {
                 Logging.ESLog.Error("An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span.", ex);
-                ClearCurrentIf(activity);
+                RestoreCurrentIf(activity, previous);
                 return null;
             }
         }
@@ -451,6 +452,7 @@ namespace RabbitMQ.Client
             ActivityContext linkedContext = default, ActivityContext parentContext = default,
             IEnumerable<KeyValuePair<string, object?>>? tags = null)
         {
+            Activity? previous = Activity.Current;
             Activity? activity = null;
             try
             {
@@ -468,22 +470,24 @@ namespace RabbitMQ.Client
             catch (Exception ex)
             {
                 Logging.ESLog.Error("An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span.", ex);
-                ClearCurrentIf(activity);
+                RestoreCurrentIf(activity, previous);
                 return null;
             }
         }
 
-        private static void ClearCurrentIf(Activity? activity)
+        // Start sets Current before notifying listeners, and Stop notifies before restoring it, so after
+        // a throw the span is still Current and the value to put back is the one from before it started.
+        private static void RestoreCurrentIf(Activity? activity, Activity? previous)
         {
             if (activity is not null && ReferenceEquals(Activity.Current, activity))
             {
-                Activity.Current = null;
+                Activity.Current = previous;
             }
         }
 
         // ActivityStopped is application code; .NET does not catch it. A throw must not lose a
         // fetch result or leave the span as Activity.Current for later deliveries. #2198.
-        internal static void SafeDispose(Activity? activity)
+        internal static void SafeDispose(Activity? activity, Activity? previous)
         {
             if (activity is null)
             {
@@ -499,7 +503,7 @@ namespace RabbitMQ.Client
                 Logging.ESLog.Error("An ActivityListener callback threw while stopping a RabbitMQ span.", ex);
             }
 
-            ClearCurrentIf(activity);
+            RestoreCurrentIf(activity, previous);
         }
 
         private static void PopulateMessagingTags(string operationType, string operationName, string routingKey,
