@@ -37,6 +37,8 @@ using System.Threading.Tasks;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
+using RabbitMQ.Client.Logging;
+using RabbitMQ.Client.Util;
 
 namespace RabbitMQ.Client.Impl
 {
@@ -207,13 +209,46 @@ namespace RabbitMQ.Client.Impl
                     // connection. Handle the frame. (Of course, the
                     // Session itself may be quiescing this particular
                     // channel, but that's none of our concern.)
-                    ISession session = _sessionManager.Lookup(frame.Channel);
-                    await session.HandleFrameAsync(frame, cancellationToken)
-                        .ConfigureAwait(false);
+                    //
+                    // A frame can arrive after the session is removed, usually the close-ok answering a client close
+                    // that crossed a broker close. It is treated as for a closed channel. #2206.
+                    if (_sessionManager.TryLookup(frame.Channel, out ISession? session))
+                    {
+                        await session.HandleFrameAsync(frame, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await HandleFrameForMissingSessionAsync(frame, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
                 }
             }
 
             frame.TryReturnPayload();
+        }
+
+        private async Task HandleFrameForMissingSessionAsync(InboundFrame frame, CancellationToken cancellationToken)
+        {
+            if (frame.Type == FrameType.FrameMethod
+                && frame.Payload.Length >= 4
+                && (ProtocolCommandId)NetworkOrderDeserializer.ReadUInt32(frame.Payload.Span)
+                    == ProtocolCommandId.ChannelClose)
+            {
+                ESLog.Info(
+                    "Received channel.close for channel {0} after its session was removed; sending channel.close-ok.",
+                    frame.Channel);
+
+                var closeOk = new ChannelCloseOk();
+                OutgoingFrame bytes = Framing.SerializeToFrames(ref closeOk, (ushort)frame.Channel);
+                await WriteAsync(bytes, cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            ESLog.Info(
+                "Discarding frame type {0} for channel {1} after its session was removed.",
+                frame.Type, frame.Channel);
         }
 
         ///<remarks>
