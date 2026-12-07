@@ -99,8 +99,11 @@
     <PackageVersion Include="System.Net.Http.Json" Version="8.0.1" />
     <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="8.0.0" />
   </ItemGroup>
-  <ItemGroup Condition="'$(IsPackable)'=='true'">
+  <ItemGroup Condition="'$(IsPackable)'=='true' or '$(TrackPublicApi)'=='true'">
     <!--
+      TrackPublicApi: RabbitMQ.Client.OAuth2 is packed by RabbitMQ.Client.OAuth2-NuGet, so it is not
+      packable itself but still ships an API. #2151.
+
       Note: do NOT upgrade PublicApiAnalyzers past 3.3.4 while global.json pins the
       8.0.x SDK. The analyzer runs inside csc, so it is capped by the compiler that
       SDK ships (Roslyn 4.8), and the next release after 3.3.4 is 4.14.0:
@@ -110,12 +113,9 @@
       Raising this therefore requires moving to a newer SDK first.
     -->
     <GlobalPackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="3.3.4" />
-    <!--
-      Note: do NOT upgrade SourceLink past 10.0.110. 10.0.200 added a transitive
-      dependency on System.IO.Hashing, which requires System.Memory >= 4.6.3 and so
-      trips NU1605 against the deliberate System.Memory 4.5.5 pin above.
-    -->
-    <GlobalPackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.110" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(IsPackable)'=='true'">
     <GlobalPackageReference Include="MinVer" Version="7.0.0" />
+    <!-- No Microsoft.SourceLink.* reference: the SDK provides SourceLink; 10.x here disables it and 8.0.0 brings an affected Tasks.Git (#2141). -->
   </ItemGroup>
 </Project>

@@ -59,7 +59,7 @@ namespace RabbitMQ.Client
         /// </summary>
         ShutdownEventArgs? CloseReason { get; }
 
-        /// <summary>Signalled when an unexpected message is delivered.</summary>
+        /// <summary>Signaled when an unexpected message is delivered.</summary>
         ///
         /// <remarks>
         /// Under certain circumstances it is possible for a channel to receive a
@@ -105,24 +105,24 @@ namespace RabbitMQ.Client
         string? CurrentQueue { get; }
 
         /// <summary>
-        /// Signalled when a Basic.Ack command arrives from the broker.
+        /// Signaled when a Basic.Ack command arrives from the broker.
         /// </summary>
         event AsyncEventHandler<BasicAckEventArgs> BasicAcksAsync;
 
         /// <summary>
-        /// Signalled when a Basic.Nack command arrives from the broker.
+        /// Signaled when a Basic.Nack command arrives from the broker.
         /// </summary>
         event AsyncEventHandler<BasicNackEventArgs> BasicNacksAsync;
 
         /// <summary>
-        /// Signalled when a Basic.Return command arrives from the broker.
+        /// Signaled when a Basic.Return command arrives from the broker.
         /// </summary>
         event AsyncEventHandler<BasicReturnEventArgs> BasicReturnAsync;
 
         /// <summary>
-        /// Signalled when an exception occurs in a callback invoked by the channel.
+        /// Signaled when an exception occurs in a callback invoked by the channel.
         ///
-        /// Examples of cases where this event will be signalled
+        /// Examples of cases where this event will be signaled
         /// include exceptions thrown in <see cref="IAsyncBasicConsumer"/> methods, or
         /// exceptions thrown in <see cref="ChannelShutdownAsync"/> delegates etc.
         /// </summary>
@@ -174,10 +174,15 @@ namespace RabbitMQ.Client
         /// <param name="consumerTag">The consumer tag.</param>
         /// <param name="noLocal">If set to <c>true</c>, this consumer will not receive messages published by the same connection.</param>
         /// <param name="exclusive">If set to <c>true</c>, the consumer is exclusive.</param>
-        /// <param name="arguments">Consumer arguments.</param>
+        /// <param name="arguments">Consumer arguments. With topology recovery, a <c>ReadOnlyMemory&lt;byte&gt;</c>, <c>Memory&lt;byte&gt;</c> or <c>ArraySegment&lt;byte&gt;</c> value is sent again on each recovery, so it must stay valid and unchanged until the connection is closed.</param>
         /// <param name="consumer">The consumer, an instance of <see cref="IAsyncBasicConsumer"/></param>
         /// <param name="cancellationToken">Cancellation token for this operation.</param>
         /// <returns></returns>
+        /// <exception cref="InvalidOperationException">
+        /// <paramref name="consumerTag"/> is non-empty and already in use by a consumer on this channel,
+        /// including one restored by automatic recovery. Nothing is sent, to avoid the broker closing
+        /// the connection with <c>NOT_ALLOWED</c>.
+        /// </exception>
         Task<string> BasicConsumeAsync(string queue, bool autoAck, string consumerTag, bool noLocal, bool exclusive,
             IDictionary<string, object?>? arguments, IAsyncBasicConsumer consumer,
             CancellationToken cancellationToken = default);
@@ -220,7 +225,7 @@ namespace RabbitMQ.Client
         /// <param name="mandatory">If set to <c>true</c>, the message must route to a queue.</param>
         /// <param name="basicProperties">The message properties.</param>
         /// <param name="body">The message body.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -257,7 +262,7 @@ namespace RabbitMQ.Client
         /// <param name="mandatory">If set to <c>true</c>, the message must route to a queue.</param>
         /// <param name="basicProperties">The message properties.</param>
         /// <param name="body">The message body.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -281,7 +286,7 @@ namespace RabbitMQ.Client
         /// <param name="mandatory">If set to <c>true</c>, the message must route to a queue.</param>
         /// <param name="basicProperties">The message properties.</param>
         /// <param name="body">The message body, which may be spread over several segments. The segments are written to the wire in order, without being copied into a contiguous buffer first.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -294,8 +299,8 @@ namespace RabbitMQ.Client
         /// </para>
         /// <para>
         /// Passing <c>null</c> for <paramref name="bodyOwner"/> is permitted, but the body is then
-        /// copied into a single pooled buffer instead of being written directly from the supplied
-        /// segments, which forgoes the zero-copy benefit of this overload.
+        /// copied into pooled buffers before this method returns, instead of being written directly
+        /// from the supplied segments, which forgoes the zero-copy benefit of this overload.
         /// </para>
         /// </remarks>
         ValueTask BasicPublishAsync<TProperties>(string exchange, string routingKey,
@@ -312,7 +317,7 @@ namespace RabbitMQ.Client
         /// <param name="mandatory">If set to <c>true</c>, the message must route to a queue.</param>
         /// <param name="basicProperties">The message properties.</param>
         /// <param name="body">The message body, which may be spread over several segments. The segments are written to the wire in order, without being copied into a contiguous buffer first.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -325,8 +330,8 @@ namespace RabbitMQ.Client
         /// </para>
         /// <para>
         /// Passing <c>null</c> for <paramref name="bodyOwner"/> is permitted, but the body is then
-        /// copied into a single pooled buffer instead of being written directly from the supplied
-        /// segments, which forgoes the zero-copy benefit of this overload.
+        /// copied into pooled buffers before this method returns, instead of being written directly
+        /// from the supplied segments, which forgoes the zero-copy benefit of this overload.
         /// </para>
         /// </remarks>
         ValueTask BasicPublishAsync<TProperties>(CachedString exchange, CachedString routingKey,
@@ -386,7 +391,7 @@ namespace RabbitMQ.Client
         /// <param name="type">The type of the exchange.</param>
         /// <param name="durable">Should this exchange survive a broker restart?</param>
         /// <param name="autoDelete">Should this exchange be auto-deleted?</param>
-        /// <param name="arguments">The arguments.</param>
+        /// <param name="arguments">The arguments. With topology recovery, a <c>ReadOnlyMemory&lt;byte&gt;</c>, <c>Memory&lt;byte&gt;</c> or <c>ArraySegment&lt;byte&gt;</c> value is sent again on each recovery, so it must stay valid and unchanged until the connection is closed.</param>
         /// <param name="passive">Optional; Set to <code>true</code> to passively declare the exchange (i.e. check for its existence)</param>
         /// <param name="noWait">If set to <c>true</c>, do not require a response from the server.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
@@ -426,7 +431,7 @@ namespace RabbitMQ.Client
         /// <param name="destination">The name of the destination exchange.</param>
         /// <param name="source">The name of the source exchange.</param>
         /// <param name="routingKey">The routing key.</param>
-        /// <param name="arguments">The binding arguments.</param>
+        /// <param name="arguments">The binding arguments. With topology recovery, a <c>ReadOnlyMemory&lt;byte&gt;</c>, <c>Memory&lt;byte&gt;</c> or <c>ArraySegment&lt;byte&gt;</c> value is sent again on each recovery, so it must stay valid and unchanged until the connection is closed.</param>
         /// <param name="noWait">If set to <c>true</c>, do not require a response from the server.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
@@ -459,7 +464,7 @@ namespace RabbitMQ.Client
         /// <param name="durable">Should this queue survive a broker restart?</param>
         /// <param name="exclusive">Should this queue use be limited to its declaring connection? Such a queue will be deleted when its declaring connection closes.</param>
         /// <param name="autoDelete">Should this queue be auto-deleted when its last consumer (if any) unsubscribes?</param>
-        /// <param name="arguments">Optional; additional queue arguments, e.g. "x-queue-type"</param>
+        /// <param name="arguments">Optional; additional queue arguments, e.g. "x-queue-type". With topology recovery, a <c>ReadOnlyMemory&lt;byte&gt;</c>, <c>Memory&lt;byte&gt;</c> or <c>ArraySegment&lt;byte&gt;</c> value is sent again on each recovery, so it must stay valid and unchanged until the connection is closed.</param>
         /// <param name="passive">Optional; Set to <code>true</code> to passively declare the queue (i.e. check for its existence)</param>
         /// <param name="noWait">Optional; Set to <c>true</c> to not require a response from the server.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
@@ -504,7 +509,7 @@ namespace RabbitMQ.Client
         /// <param name="queue">The queue.</param>
         /// <param name="exchange">The exchange.</param>
         /// <param name="routingKey">The routing key.</param>
-        /// <param name="arguments">The arguments.</param>
+        /// <param name="arguments">The arguments. With topology recovery, a <c>ReadOnlyMemory&lt;byte&gt;</c>, <c>Memory&lt;byte&gt;</c> or <c>ArraySegment&lt;byte&gt;</c> value is sent again on each recovery, so it must stay valid and unchanged until the connection is closed.</param>
         /// <param name="noWait">If set to <c>true</c>, do not require a response from the server.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>

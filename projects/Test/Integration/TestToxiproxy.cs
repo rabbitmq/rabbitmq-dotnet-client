@@ -377,16 +377,20 @@ namespace Test.Integration
                     conn.CloseAsync(Constants.ReplySuccess, "GH-2022", closeBudget,
                         abort: false, CancellationToken.None));
 
-                Assert.Throws<ObjectDisposedException>(() => _ = conn.LocalPort);
-
-                // Closing the socket must not suppress the cleanup after it: setting _closed
-                // here once left the write loop parked forever. No public surface exposes it.
+                // No public surface shows the socket's state: the endpoints are captured when it opens.
                 Connection innerConnection = (Connection)typeof(Connection)
                     .GetField("_innerConnection", BindingFlags.Instance | BindingFlags.NonPublic)
                     ?.GetValue(conn) ?? (Connection)conn;
                 object frameHandler = typeof(Connection)
                     .GetField("_frameHandler", BindingFlags.Instance | BindingFlags.NonPublic)
                     !.GetValue(innerConnection)!;
+                var socket = (ITcpClient)typeof(SocketFrameHandler)
+                    .GetField("_socket", BindingFlags.Instance | BindingFlags.NonPublic)
+                    !.GetValue(frameHandler)!;
+                Assert.Throws<ObjectDisposedException>(() => _ = socket.Client.Available);
+
+                // Closing the socket must not suppress the cleanup after it: setting _closed
+                // here once left the write loop parked forever.
                 var writerTask = (Task)typeof(SocketFrameHandler)
                     .GetField("_writerTask", BindingFlags.Instance | BindingFlags.NonPublic)
                     !.GetValue(frameHandler)!;
@@ -527,28 +531,38 @@ namespace Test.Integration
             await using IChannel ch = await conn.CreateChannelAsync();
 
             string toxicName = $"rmq-localhost-bandwidth-{Now}-{GenerateShortUuid()}";
-            var bandwidthToxic = new BandwidthToxic
+            // A timeout toxic, not a rate-0 BandwidthToxic: the latter only stalled through an
+            // upstream bug that 2.13.0 fixed. #2072, and the shutdown doc's Toxiproxy section.
+            var stallToxic = new TimeoutToxic
             {
                 Name = toxicName
             };
-            bandwidthToxic.Attributes.Rate = 0;
-            bandwidthToxic.Toxicity = 1.0;
-            bandwidthToxic.Stream = ToxicDirection.DownStream;
+            stallToxic.Attributes.Timeout = 0;
+            stallToxic.Toxicity = 1.0;
+            stallToxic.Stream = ToxicDirection.DownStream;
 
-            Task<BandwidthToxic> addToxicTask = _toxiproxyManager.AddToxicAsync(bandwidthToxic);
+            Task<TimeoutToxic> addToxicTask = _toxiproxyManager.AddToxicAsync(stallToxic);
 
             await Task.Delay(TimeSpan.FromSeconds(1));
 
-            bool sawContinuationTimeout = false;
+            /*
+             * #1802 was a disposed SemaphoreSlim surfacing while the channel shut down, which an
+             * RPC outrunning its continuation timeout is what triggers. So the contract is that
+             * no ObjectDisposedException appears, not which exception wins the race between the
+             * 5 ms timeout and the stalled connection failing. That race is resolved differently
+             * per platform: Windows has been seen to report the pipe completing first (#2083),
+             * which the previous OperationCanceledException-only catch turned into a flake.
+             */
+            Exception caught = null;
             TimeSpan originalContinuationTimeout = ch.ContinuationTimeout;
             try
             {
                 ch.ContinuationTimeout = TimeSpan.FromMilliseconds(5);
                 QueueDeclareOk q = await ch.QueueDeclareAsync();
             }
-            catch (OperationCanceledException)
+            catch (Exception ex)
             {
-                sawContinuationTimeout = true;
+                caught = ex;
             }
             finally
             {
@@ -560,17 +574,93 @@ namespace Test.Integration
 
             await _toxiproxyManager.RemoveToxicAsync(toxicName);
 
-            await ch.CloseAsync();
+            // The connection may already be gone on the path above, so this must not be the
+            // thing that fails the test.
+            try
+            {
+                await ch.CloseAsync();
+            }
+            catch (AlreadyClosedException)
+            {
+            }
 
-            Assert.True(sawContinuationTimeout);
+            Assert.NotNull(caught);
+
+            // ToString() rather than the type, because #1802 surfaced as a nested
+            // ObjectDisposedException inside an AMQP close reason rather than as the outer type.
+            Assert.DoesNotContain(nameof(ObjectDisposedException), caught.ToString());
+
+            // Which of the two it was is worth having in the log, since only one of them
+            // exercised the continuation-timeout path.
+            _output.WriteLine($"GH1802: the stalled RPC failed with {caught.GetType().Name}");
+        }
+
+        [SkippableFact]
+        [Trait("Category", "Toxiproxy")]
+        public async Task TestBasicConsumeReusesATagWhoseCancelTimedOut_GH2080()
+        {
+            Skip.IfNot(AreToxiproxyTestsEnabled, "RABBITMQ_TOXIPROXY_TESTS is not set, skipping test");
+
+            ConnectionFactory cf = CreateConnectionFactory();
+            cf.Endpoint = new AmqpTcpEndpoint(IPAddress.Loopback.ToString(), _proxyPort);
+            cf.AutomaticRecoveryEnabled = false;
+            cf.TopologyRecoveryEnabled = false;
+
+            await using IConnection conn = await cf.CreateConnectionAsync();
+            await using IChannel ch = await conn.CreateChannelAsync();
+
+            string q = (await ch.QueueDeclareAsync(GenerateQueueName(), false, true, false)).QueueName;
+            string tag = GenerateShortUuid();
+            await ch.BasicConsumeAsync(q, true, tag, new AsyncEventingBasicConsumer(ch));
+
+            // Delays the cancel-ok past the timeout without dropping it. A TimeoutToxic would drop it,
+            // and removing one closed the connection.
+            string toxicName = $"rmq-localhost-latency-{Now}-{GenerateShortUuid()}";
+            var latencyToxic = new LatencyToxic
+            {
+                Name = toxicName
+            };
+            latencyToxic.Attributes.Latency = 3000;
+            latencyToxic.Toxicity = 1.0;
+            latencyToxic.Stream = ToxicDirection.DownStream;
+            await _toxiproxyManager.AddToxicAsync(latencyToxic);
+
+            TimeSpan originalContinuationTimeout = ch.ContinuationTimeout;
+            try
+            {
+                ch.ContinuationTimeout = TimeSpan.FromSeconds(1);
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ch.BasicCancelAsync(tag));
+            }
+            finally
+            {
+                ch.ContinuationTimeout = originalContinuationTimeout;
+                await _toxiproxyManager.RemoveToxicAsync(toxicName);
+            }
+
+            // Queued behind the late cancel-ok, so the broker has released the tag by the time this returns.
+            await ch.QueueDeclarePassiveAsync(q);
+
+            var deliveredTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var consumer = new AsyncEventingBasicConsumer(ch);
+            consumer.ReceivedAsync += (sender, ea) =>
+            {
+                deliveredTcs.TrySetResult(true);
+                return Task.CompletedTask;
+            };
+            Assert.Equal(tag, await ch.BasicConsumeAsync(q, true, tag, consumer));
+
+            await ch.BasicPublishAsync(string.Empty, q, _encoding.GetBytes("after the timed-out cancel"));
+            await WaitAsync(deliveredTcs, "delivery to the re-subscribed consumer");
+            Assert.Equal(1u, (await ch.QueueDeclarePassiveAsync(q)).ConsumerCount);
+            Assert.True(conn.IsOpen);
         }
 
         /*
          * Both GH1930 scenarios need the client's write loop to stall, which they arrange by filling
-         * the OS socket send buffer: 512 bodies of 65 KB through a Rate=1 toxic. Whether that
+         * the OS socket send buffer: 1024 bodies of 65 KB through a Rate=1 toxic. Whether that
          * actually blocks depends on how much the environment buffers, and some do not block at all.
-         * Measured on WSL2 with Docker, both scenarios reported 0 of 512 publishes blocked on most
-         * runs, so the state under test was never reached; the same tests pass on the CI runners.
+         * Measured on WSL2 with Docker at 512 bodies, both scenarios reported 0 of 512 publishes blocked
+         * on most runs, so the state under test was never reached; the same tests pass on the CI runners.
          *
          * A test that cannot reach its pre-condition has not found a defect, so say so rather than
          * failing, and only outside CI. In CI a missing stall stays a loud failure, because there it
@@ -588,7 +678,7 @@ namespace Test.Integration
                 "stall the write loop and the scenario under test cannot be reached here");
         }
 
-        // Behavioural coverage for https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/1988
+        // Behavioral coverage for https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/1988
         //
         // Disposing a channel has to release its consumer dispatcher's worker, and the only thing
         // that does so is completing the dispatcher's work channel: the worker awaits
@@ -622,17 +712,17 @@ namespace Test.Integration
             IConsumerDispatcher dispatcher = impl.ConsumerDispatcher;
 
             string toxicName = $"rmq-dispose-dispatcher-bandwidth-{Now}-{GenerateShortUuid()}";
-            var bandwidthToxic = new BandwidthToxic
+            var stallToxic = new TimeoutToxic
             {
                 Name = toxicName,
                 Toxicity = 1.0,
                 Stream = ToxicDirection.DownStream
             };
-            bandwidthToxic.Attributes.Rate = 0;
+            stallToxic.Attributes.Timeout = 0;
 
             try
             {
-                await _toxiproxyManager.AddToxicAsync(bandwidthToxic);
+                await _toxiproxyManager.AddToxicAsync(stallToxic);
                 await Task.Delay(TimeSpan.FromSeconds(1));
 
                 // The channel is still open, so dispose aborts it; the abort swallows the
@@ -692,25 +782,6 @@ namespace Test.Integration
             }
         }
 
-        // Regression test for https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/1930
-        // Scenario A: publisher confirms disabled.
-        //
-        // The bug: when WriteLoopAsync crashes (socket error) without calling
-        // _channelWriter.TryComplete(ex), publishers blocked on a full
-        // Channel<OutgoingFrame>(128) block on WriteAsync indefinitely because
-        // nobody completes the channel and unblocks them.
-        //
-        // The fix: _channelWriter.TryComplete(ex) in the write-loop catch →
-        // blocked WriteAsync callers receive ChannelClosedException → all
-        // publishers complete immediately.
-        //
-        // Test strategy (Toxiproxy):
-        //   1. BandwidthToxic(Rate=1, UpStream) throttles the write path to
-        //      1 KB/s. The OS TCP send buffer fills, FlushAsync stalls, and the
-        //      128-slot outgoing channel fills. Publishers beyond those 128 slots
-        //      block directly on WriteAsync — the pre-condition for the hang.
-        //   2. cf.SocketFlushTimeout = 5 s crashes the stalled write loop after 5 s.
-        //   3. Task.WhenAll(publishTasks).WaitAsync(15 s) must complete.
         [SkippableFact]
         [Trait("Category", "Toxiproxy")]
         public async Task TestPublishDoesNotHangAfterConnectionLoss_NoConfirms_GH1930()
@@ -731,6 +802,12 @@ namespace Test.Integration
             cf.SocketFlushTimeout = TimeSpan.FromSeconds(5);
 
             await using IConnection conn = await cf.CreateConnectionAsync();
+            var shutdown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            conn.ConnectionShutdownAsync += (_, _) =>
+            {
+                shutdown.TrySetResult(true);
+                return Task.CompletedTask;
+            };
             await using IChannel ch = await conn.CreateChannelAsync();
             QueueDeclareOk q = await ch.QueueDeclareAsync();
 
@@ -746,7 +823,7 @@ namespace Test.Integration
             bandwidthToxic.Attributes.Rate = 1;
             await _toxiproxyManager.AddToxicAsync(bandwidthToxic);
 
-            const int PublishCount = 512;
+            const int PublishCount = 1024;
             byte[] body = GetRandomBody(ushort.MaxValue);
             var publishTasks = new List<Task>(PublishCount);
             for (int i = 0; i < PublishCount; i++)
@@ -754,7 +831,7 @@ namespace Test.Integration
                 publishTasks.Add(PublishIgnoringErrorsAsync(ch, q.QueueName, body, cts.Token));
             }
 
-            // Wait until the completed-task count stabilises: once stable the 128-slot
+            // Wait until the completed-task count stabilizes: once stable the 128-slot
             // channel is full and the remaining publishers are blocked on WriteAsync.
             int prevDone = -1, stablePolls = 0;
             while (stablePolls < 5)
@@ -787,6 +864,8 @@ namespace Test.Integration
             try
             {
                 await Task.WhenAll(publishTasks).WaitAsync(publishCompletionTimeout);
+                await shutdown.Task.WaitAsync(publishCompletionTimeout);
+                Assert.False(conn.IsOpen);
             }
             finally
             {
@@ -794,41 +873,6 @@ namespace Test.Integration
             }
         }
 
-        // Regression test for https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/1930
-        // Scenario B: publisher confirms enabled.
-        //
-        // The bug: when WriteLoopAsync crashes (socket error) without calling
-        // _channelWriter.TryComplete(ex), publishers blocked on a full
-        // Channel<OutgoingFrame>(128) hold _confirmSemaphore(1,1)
-        // indefinitely.  The connection-shutdown handler
-        // (MaybeHandlePublisherConfirmationTcsOnChannelShutdownAsync) needs
-        // the same semaphore and deadlocks, so BasicPublishAsync never throws
-        // or returns — the publisher hangs forever.
-        //
-        // The fix: _channelWriter.TryComplete(ex) in the write-loop catch →
-        // blocked WriteAsync callers receive ChannelClosedException →
-        // semaphore released → shutdown handler proceeds → all publishers complete.
-        //
-        // Test strategy (Toxiproxy):
-        //   1. BandwidthToxic(Rate=1, UpStream) throttles the write path to
-        //      1 KB/s.  The OS TCP send buffer fills, FlushAsync stalls, the
-        //      128-slot outgoing channel fills, and one publisher blocks on
-        //      WriteAsync while holding _confirmSemaphore — the exact
-        //      pre-condition for the deadlock.
-        //   2. cf.SocketFlushTimeout = 5 s causes the stalled
-        //      PipeWriter.FlushAsync to throw OperationCanceledException
-        //      after 5 s, crashing the write loop while the read loop remains alive.
-        //      Because _closeReason is not set at crash time, publishers 130+
-        //      can re-fill the channel — the exact condition that triggers the deadlock
-        //      without the fix.
-        //   3. Task.WhenAll(publishTasks).WaitAsync(15 s) must complete within
-        //      the timeout.
-        //
-        // Why this approach is reliable on all platforms:
-        //   A CancellationToken passed to PipeWriter.FlushAsync fires
-        //   deterministically after 5 s on Windows and Linux alike, regardless of how
-        //   the OS handles RST/FIN signals.  This makes the test a true regression guard
-        //   on every CI platform.
         [SkippableFact]
         [Trait("Category", "Toxiproxy")]
         public async Task TestPublishDoesNotHangAfterConnectionLoss_WithConfirms_GH1930()
@@ -853,8 +897,6 @@ namespace Test.Integration
             // quickly once we close the proxy (the server will never send close-ok).
             cf.ContinuationTimeout = TimeSpan.FromSeconds(5);
             // Crash the write loop after 5 s of stall instead of sending a TCP RST.
-            // PipeWriter.FlushAsync(CancellationToken) cancels on all platforms
-            // (Windows and Linux), making this a deterministic regression guard.
             cf.SocketFlushTimeout = TimeSpan.FromSeconds(5);
 
             // publisherConfirmationTrackingEnabled: false matches the exact scenario
@@ -864,6 +906,12 @@ namespace Test.Integration
                 publisherConfirmationTrackingEnabled: false);
 
             await using IConnection conn = await cf.CreateConnectionAsync();
+            var shutdown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            conn.ConnectionShutdownAsync += (_, _) =>
+            {
+                shutdown.TrySetResult(true);
+                return Task.CompletedTask;
+            };
             await using IChannel ch = await conn.CreateChannelAsync(channelOpts);
             QueueDeclareOk q = await ch.QueueDeclareAsync();
 
@@ -889,12 +937,12 @@ namespace Test.Integration
             bandwidthToxic.Attributes.Rate = 1; // 1 KB/s – reliably stalls the write loop
             await _toxiproxyManager.AddToxicAsync(bandwidthToxic);
 
-            // With confirms enabled, _confirmSemaphore(1,1) serialises publishes one
+            // With confirms enabled, _confirmSemaphore(1,1) serializes publishes one
             // at a time. Publishers fill the 128-slot channel almost instantly while the
             // stalled write loop cannot drain it. The publisher that encounters a full
             // channel blocks on WriteAsync while holding the semaphore; every subsequent
             // publisher queues behind that semaphore.
-            const int PublishCount = 512;
+            const int PublishCount = 1024;
             byte[] body = GetRandomBody(ushort.MaxValue); // 65 KB – fills OS socket buffer in a few frames
             var publishTasks = new List<Task>(PublishCount);
             for (int i = 0; i < PublishCount; i++)
@@ -902,7 +950,7 @@ namespace Test.Integration
                 publishTasks.Add(PublishIgnoringErrorsAsync(ch, q.QueueName, body, cts.Token));
             }
 
-            // Wait until the completed-task count stabilises for at least 5 consecutive
+            // Wait until the completed-task count stabilizes for at least 5 consecutive
             // 100 ms polls.  Once it is stable we know:
             //  - the write loop's FlushAsync is blocked (Rate=1 exhausted OS buffers), and
             //  - a publisher is blocked on _channelWriter.WriteAsync while holding the
@@ -942,20 +990,14 @@ namespace Test.Integration
             // < 8 s in practice.
             var publishCompletionTimeout = TimeSpan.FromSeconds(15);
 
-            // The cleanup CTS fires strictly after WaitAsync times out, ensuring the
-            // deadlock (without fix) is observable as TimeoutException, not silently
-            // broken by cancellation.
+            // The cleanup CTS fires strictly after WaitAsync times out, so a hang surfaces as
+            // TimeoutException rather than being broken by cancellation.
             cts.CancelAfter(TimeSpan.FromSeconds(30));
             try
             {
-                // With the fix: TryComplete(ex) is called on write-loop crash, the
-                // blocked WriteAsync throws ChannelClosedException immediately, the
-                // semaphore is released, and all remaining publishers complete within
-                // milliseconds.
-                //
-                // Without the fix: the semaphore is never released, the shutdown handler
-                // deadlocks, and Task.WhenAll never completes → TimeoutException.
                 await Task.WhenAll(publishTasks).WaitAsync(publishCompletionTimeout);
+                await shutdown.Task.WaitAsync(publishCompletionTimeout);
+                Assert.False(conn.IsOpen);
             }
             finally
             {
@@ -1081,14 +1123,14 @@ namespace Test.Integration
                     return;
                 }
 
-                var bandwidthToxic = new BandwidthToxic
+                var stallToxic = new TimeoutToxic
                 {
                     Name = toxicName,
                     Toxicity = 1.0,
                     Stream = ToxicDirection.DownStream
                 };
-                bandwidthToxic.Attributes.Rate = 0;
-                await _toxiproxyManager.AddToxicAsync(bandwidthToxic);
+                stallToxic.Attributes.Timeout = 0;
+                await _toxiproxyManager.AddToxicAsync(stallToxic);
             };
 
             // Sever the connection, then restore it so recovery can proceed.
@@ -1161,7 +1203,7 @@ namespace Test.Integration
             }
         }
 
-        // Behavioural coverage for https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/1996
+        // Behavioral coverage for https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/1996
         //
         // A continuation that outruns ContinuationTimeout completes as cancelled, and the two close
         // paths then diverge in a way the public docs describe but nothing tested: a graceful close
@@ -1197,13 +1239,13 @@ namespace Test.Integration
             IChannel abortCh = await conn.CreateChannelAsync();
 
             string toxicName = $"rmq-close-timeout-bandwidth-{Now}-{GenerateShortUuid()}";
-            var bandwidthToxic = new BandwidthToxic
+            var stallToxic = new TimeoutToxic
             {
                 Name = toxicName,
                 Toxicity = 1.0,
                 Stream = ToxicDirection.DownStream
             };
-            bandwidthToxic.Attributes.Rate = 0;
+            stallToxic.Attributes.Timeout = 0;
 
             /*
              * The cancellation timer and Stopwatch do not share a clock source, so the timer can
@@ -1216,7 +1258,7 @@ namespace Test.Integration
 
             try
             {
-                await _toxiproxyManager.AddToxicAsync(bandwidthToxic);
+                await _toxiproxyManager.AddToxicAsync(stallToxic);
                 await Task.Delay(TimeSpan.FromSeconds(1));
 
                 // A graceful close rethrows. The assertion below is only that the completing token is

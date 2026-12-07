@@ -46,7 +46,6 @@ namespace RabbitMQ.Client.Impl
     internal sealed class AutorecoveringChannel : IChannel, IRecoverable
     {
         private readonly CreateChannelOptions _createChannelOptions;
-        private readonly List<string> _recordedConsumerTags = new List<string>();
 
         private AutorecoveringConnection _connection;
         private RecoveryAwareChannel _innerChannel;
@@ -72,6 +71,21 @@ namespace RabbitMQ.Client.Impl
             {
                 ThrowIfDisposed();
                 return _innerChannel;
+            }
+        }
+
+        // A disposed wrapper throws before the inner channel can take bodyOwner, which the caller has
+        // handed over: dispose it, as the inner channel does when publication fails. #2099.
+        private RecoveryAwareChannel InnerChannelTakingOwnership(IDisposable? bodyOwner)
+        {
+            try
+            {
+                return InnerChannel;
+            }
+            catch (ObjectDisposedException)
+            {
+                BodyOwner.Dispose(bodyOwner);
+                throw;
             }
         }
 
@@ -135,15 +149,6 @@ namespace RabbitMQ.Client.Impl
         {
             add { InnerChannel.RecoveryAsync += value; }
             remove { InnerChannel.RecoveryAsync -= value; }
-        }
-
-        public IEnumerable<string> ConsumerTags
-        {
-            get
-            {
-                ThrowIfDisposed();
-                return _recordedConsumerTags.ToArray();
-            }
         }
 
         public int ChannelNumber => InnerChannel.ChannelNumber;
@@ -383,7 +388,7 @@ namespace RabbitMQ.Client.Impl
             }
 
             /*
-             * Snapshot the inner channel once and latch _disposed first. AbortAsync can park for a
+             * Snapshot the inner channel once. AbortAsync can park for a
              * long time, and a recovery completing in that window installs a different channel, so
              * re-reading the field afterwards would dispose the one the application is now using.
              * This narrows the race rather than closing it; the rest is #2020.
@@ -397,26 +402,34 @@ namespace RabbitMQ.Client.Impl
                     await this.AbortAsync()
                         .ConfigureAwait(false);
                 }
+                else if (_connection.IsOpen)
+                {
+                    // Deregisters a broker-closed channel (#2024). Awaited only if it completes at once: a
+                    // wait for recovery's semaphore stalls a handler's receive loop, and recovery skips the
+                    // channel because the finally sets _disposed without yielding (#2149).
+                    Task deregistration = DeregisterAsync();
+                    if (deregistration.IsCompleted)
+                    {
+                        await deregistration.ConfigureAwait(false);
+                    }
+                }
             }
             finally
             {
                 _disposed = true;
-
-                try
-                {
-                    _recordedConsumerTags.Clear();
-                }
-                catch
-                {
-                }
 
                 /*
                  * Nothing else reaches the inner channel when automatic recovery is enabled, so
                  * without this its consumer dispatcher was abandoned. Safe now that a channel no
                  * longer disposes the shared publisher-confirmation rate limiter. Issue #1988.
                  */
-                await SafeDisposeAsync(channelToDispose, "inner")
-                    .ConfigureAwait(false);
+                // Not awaited while the inner channel still runs a broker close's shutdown handlers, which
+                // its dispose waits for: from one of those handlers that is a wait on itself. #2149.
+                Task innerDisposal = SafeDisposeAsync(channelToDispose, "inner");
+                if (false == channelToDispose.IsNotifyingServerClose || innerDisposal.IsCompleted)
+                {
+                    await innerDisposal.ConfigureAwait(false);
+                }
             }
         }
 
@@ -451,7 +464,6 @@ namespace RabbitMQ.Client.Impl
                 queue: queue, autoAck: autoAck, exclusive: exclusive, arguments: arguments);
             await _connection.RecordConsumerAsync(rc, recordedEntitiesSemaphoreHeld: false)
                 .ConfigureAwait(false);
-            _recordedConsumerTags.Add(resultConsumerTag);
             return resultConsumerTag;
         }
 
@@ -473,7 +485,7 @@ namespace RabbitMQ.Client.Impl
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
             where TProperties : IReadOnlyBasicProperties, IAmqpHeader
-            => InnerChannel.BasicPublishAsync(exchange, routingKey, mandatory, basicProperties, body, bodyOwner, cancellationToken);
+            => InnerChannelTakingOwnership(bodyOwner).BasicPublishAsync(exchange, routingKey, mandatory, basicProperties, body, bodyOwner, cancellationToken);
 
         public ValueTask BasicPublishAsync<TProperties>(CachedString exchange, CachedString routingKey,
             bool mandatory,
@@ -490,7 +502,7 @@ namespace RabbitMQ.Client.Impl
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
             where TProperties : IReadOnlyBasicProperties, IAmqpHeader
-            => InnerChannel.BasicPublishAsync(exchange, routingKey, mandatory, basicProperties, body, bodyOwner, cancellationToken);
+            => InnerChannelTakingOwnership(bodyOwner).BasicPublishAsync(exchange, routingKey, mandatory, basicProperties, body, bodyOwner, cancellationToken);
 
         public ValueTask BasicPublishAsync<TProperties>(string exchange, string routingKey,
             bool mandatory,
@@ -499,7 +511,7 @@ namespace RabbitMQ.Client.Impl
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
             where TProperties : IReadOnlyBasicProperties, IAmqpHeader
-            => InnerChannel.BasicPublishAsync(exchange, routingKey, mandatory, basicProperties, body, bodyOwner, cancellationToken);
+            => InnerChannelTakingOwnership(bodyOwner).BasicPublishAsync(exchange, routingKey, mandatory, basicProperties, body, bodyOwner, cancellationToken);
 
         public ValueTask BasicPublishAsync<TProperties>(CachedString exchange, CachedString routingKey,
             bool mandatory,
@@ -508,7 +520,7 @@ namespace RabbitMQ.Client.Impl
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
             where TProperties : IReadOnlyBasicProperties, IAmqpHeader
-            => InnerChannel.BasicPublishAsync(exchange, routingKey, mandatory, basicProperties, body, bodyOwner, cancellationToken);
+            => InnerChannelTakingOwnership(bodyOwner).BasicPublishAsync(exchange, routingKey, mandatory, basicProperties, body, bodyOwner, cancellationToken);
 
         public Task BasicQosAsync(uint prefetchSize, ushort prefetchCount, bool global,
             CancellationToken cancellationToken)
@@ -560,7 +572,7 @@ namespace RabbitMQ.Client.Impl
         {
             await InnerChannel.ExchangeDeleteAsync(exchange, ifUnused, noWait, cancellationToken)
                 .ConfigureAwait(false);
-            await _connection.DeleteRecordedExchangeAsync(exchange, recordedEntitiesSemaphoreHeld: false, cancellationToken)
+            await _connection.DeleteRecordedExchangeAsync(exchange, ifUnused, recordedEntitiesSemaphoreHeld: false, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -657,6 +669,20 @@ namespace RabbitMQ.Client.Impl
         {
             _usesTransactions = true;
             return InnerChannel.TxSelectAsync(cancellationToken);
+        }
+
+        private async Task DeregisterAsync()
+        {
+            try
+            {
+                await _connection.DeleteRecordedChannelAsync(this,
+                    channelsSemaphoreHeld: false, recordedEntitiesSemaphoreHeld: false)
+                        .ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                ESLog.Warn($"Caught an exception while deregistering a disposed channel: {e}");
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

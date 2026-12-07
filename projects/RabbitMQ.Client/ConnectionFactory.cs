@@ -34,7 +34,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Net.Security;
 using System.Reflection;
 using System.Security.Authentication;
 using System.Text;
@@ -184,18 +183,19 @@ namespace RabbitMQ.Client
 
         /// <summary>
         /// Tracing configuration for connections created by this factory: the span-shaping options
-        /// and the trace-context propagation delegates.
+        /// and the trace-context propagator.
         /// </summary>
         /// <remarks>
-        /// Each connection captures these when it is created, so a connection is unaffected by later
-        /// changes to the factory, and two factories can be configured differently. Setting this is
+        /// Each connection copies this when it is created and keeps the copy across recovery, so later
+        /// changes, to this property or to the instance, affect only connections created afterwards.
+        /// Two factories can be configured differently. Setting this is
         /// preferred over the deprecated statics on <see cref="RabbitMQActivitySource"/>, because the
-        /// configuration ends up owned by the connection that performs the traced operations rather
-        /// than shared by every connection in the process.
+        /// configuration then applies to this factory's connections rather than to every connection in
+        /// the process.
         /// <para>
         /// When left <see langword="null"/> (the default), a connection reads the process-wide default
-        /// held by <see cref="RabbitMQActivitySource"/> instead, and reads it live rather than
-        /// capturing it. To fill this in with OpenTelemetry's propagation, call
+        /// held by <see cref="RabbitMQActivitySource"/> instead, at each operation, as it does for any
+        /// member a non-null instance leaves <see langword="null"/>. To fill this in with OpenTelemetry's propagation, call
         /// <c>UseOpenTelemetryTracing</c> on the factory from the <c>RabbitMQ.Client.OpenTelemetry</c>
         /// package.
         /// </para>
@@ -277,6 +277,16 @@ namespace RabbitMQ.Client
         /// <summary>
         /// TLS options setting.
         /// </summary>
+        /// <remarks>
+        /// When <see cref="SslOption.Enabled"/> is true, every connection this factory creates uses TLS.
+        /// An <see cref="AmqpTcpEndpoint"/> whose own <see cref="AmqpTcpEndpoint.Ssl"/> enables TLS uses its
+        /// own options; any other endpoint uses these, and an endpoint without a port then uses 5671.
+        /// A connection keeps the options it was created with, including when it recovers; create a new
+        /// connection to use different ones. An <see cref="IEndpointResolver"/> passed to
+        /// <see cref="CreateConnectionAsync(IEndpointResolver, string?, CancellationToken)"/>, or returned by
+        /// <see cref="EndpointResolverFactory"/>, is asked for its endpoints on every recovery, and their
+        /// options are read then.
+        /// </remarks>
         public SslOption Ssl { get; set; } = new SslOption();
 
         /// <summary>
@@ -307,21 +317,46 @@ namespace RabbitMQ.Client
         /// <summary>
         /// Connection endpoint.
         /// </summary>
+        /// <remarks>
+        /// The endpoint this returns shares this factory's <see cref="Ssl"/>. Assigning an endpoint whose
+        /// <see cref="AmqpTcpEndpoint.Ssl"/> does not enable TLS keeps this factory's <see cref="Ssl"/> when
+        /// that enables TLS. To turn TLS off, assign <see cref="Ssl"/> a new <see cref="SslOption"/>.
+        /// Assigning an endpoint replaces this factory's <see cref="MaxInboundMessageBodySize"/> with the endpoint's
+        /// <see cref="AmqpTcpEndpoint.MaxInboundMessageBodySize"/> when the endpoint was given a limit: by the
+        /// constructor that takes one, or by being read from a factory's <see cref="Endpoint"/>. Otherwise this
+        /// factory's limit is kept, unless it is 0.
+        /// </remarks>
         public AmqpTcpEndpoint Endpoint
         {
             get { return new AmqpTcpEndpoint(HostName, Port, Ssl, MaxInboundMessageBodySize); }
             set
             {
-                Port = value.Port;
+                // An assigned endpoint never turns the factory's TLS off. GHSA-5wrf-cc49-8x6j.
+                if (Ssl is not { Enabled: true } || value.Ssl is { Enabled: true })
+                {
+                    Ssl = value.Ssl;
+                }
+
+                // Unset stays unset, so the port follows the factory's TLS setting from then on. #2175.
+                Port = value.PortOrMinusOne;
+
                 HostName = value.HostName;
-                Ssl = value.Ssl;
-                MaxInboundMessageBodySize = value.MaxInboundMessageBodySize;
+                // A zero limit rejects every non-empty body, so any endpoint's limit replaces it. #2129.
+                if (value.MaxInboundMessageBodySizeIsSet || MaxInboundMessageBodySize == 0)
+                {
+                    MaxInboundMessageBodySize = value.MaxInboundMessageBodySize;
+                }
             }
         }
 
         /// <summary>
         /// Dictionary of client properties to be sent to the server.
         /// </summary>
+        /// <remarks>
+        /// Every connection this factory opens sends these, including on each automatic recovery, so a
+        /// <c>ReadOnlyMemory&lt;byte&gt;</c>, <c>Memory&lt;byte&gt;</c> or <c>ArraySegment&lt;byte&gt;</c> value must stay
+        /// valid and unchanged until those connections are closed.
+        /// </remarks>
         public IDictionary<string, object?> ClientProperties { get; set; }
 
         private static readonly Dictionary<string, object?> DefaultClientProperties = new Dictionary<string, object?>(5)
@@ -377,6 +412,16 @@ namespace RabbitMQ.Client
         /// <summary>
         /// The uri to use for the connection.
         /// </summary>
+        /// <remarks>
+        /// Assigning a URI replaces <see cref="Ssl"/> with a copy of it that carries what the URI states:
+        /// the scheme sets <see cref="SslOption.Enabled"/>, and the host sets <see cref="SslOption.ServerName"/>
+        /// unless one was set before. A reference to the previous <see cref="SslOption"/> no longer affects
+        /// this factory, so configure <see cref="Ssl"/> through this property after assigning the URI.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// The URI uses the <c>amqp</c> scheme and <see cref="Ssl"/> enables TLS. To connect without TLS,
+        /// assign <see cref="Ssl"/> a new <see cref="SslOption"/> first.
+        /// </exception>
         public Uri Uri
         {
             get { return GetUri(); }
@@ -456,14 +501,14 @@ namespace RabbitMQ.Client
         public Task<IConnection> CreateConnectionAsync(string? clientProvidedName,
             CancellationToken cancellationToken = default)
         {
-            return CreateConnectionAsync(EndpointResolverFactory(LocalEndpoints()), clientProvidedName, cancellationToken);
+            return CreateConnectionAsync(new[] { Endpoint }, clientProvidedName, cancellationToken);
         }
 
         /// <summary>
         /// Asynchronously create a connection using a list of hostnames using the configured port.
         /// By default each hostname is tried in a random order until a successful connection is
         /// found or the list is exhausted using the DefaultEndpointResolver.
-        /// The selection behaviour can be overridden by configuring the EndpointResolverFactory.
+        /// The selection behavior can be overridden by configuring the EndpointResolverFactory.
         /// </summary>
         /// <param name="hostnames">
         /// List of hostnames to use for the initial
@@ -484,7 +529,7 @@ namespace RabbitMQ.Client
         /// Asynchronously create a connection using a list of hostnames using the configured port.
         /// By default each endpoint is tried in a random order until a successful connection is
         /// found or the list is exhausted.
-        /// The selection behaviour can be overridden by configuring the EndpointResolverFactory.
+        /// The selection behavior can be overridden by configuring the EndpointResolverFactory.
         /// </summary>
         /// <param name="hostnames">
         /// List of hostnames to use for the initial
@@ -504,18 +549,18 @@ namespace RabbitMQ.Client
         public Task<IConnection> CreateConnectionAsync(IEnumerable<string> hostnames, string? clientProvidedName,
             CancellationToken cancellationToken = default)
         {
-            IEnumerable<AmqpTcpEndpoint> endpoints = hostnames.Select(h => new AmqpTcpEndpoint(h, Port, Ssl, MaxInboundMessageBodySize));
-            return CreateConnectionAsync(EndpointResolverFactory(endpoints), clientProvidedName, cancellationToken);
+            List<AmqpTcpEndpoint> endpoints = hostnames.Select(h => new AmqpTcpEndpoint(h, Port, Ssl, MaxInboundMessageBodySize)).ToList();
+            return CreateConnectionAsync(endpoints, clientProvidedName, cancellationToken);
         }
 
         /// <summary>
         /// Asynchronously create a connection using a list of endpoints. By default each endpoint will be tried
         /// in a random order until a successful connection is found or the list is exhausted.
-        /// The selection behaviour can be overridden by configuring the EndpointResolverFactory.
+        /// The selection behavior can be overridden by configuring the EndpointResolverFactory.
         /// </summary>
         /// <param name="endpoints">
         /// List of endpoints to use for the initial
-        /// connection and recovery.
+        /// connection and recovery. See <see cref="Ssl"/> for the TLS options each endpoint uses.
         /// </param>
         /// <param name="cancellationToken">Cancellation token for this connection</param>
         /// <returns>Open connection</returns>
@@ -531,11 +576,11 @@ namespace RabbitMQ.Client
         /// <summary>
         /// Asynchronously create a connection using a list of endpoints. By default each endpoint will be tried
         /// in a random order until a successful connection is found or the list is exhausted.
-        /// The selection behaviour can be overridden by configuring the EndpointResolverFactory.
+        /// The selection behavior can be overridden by configuring the EndpointResolverFactory.
         /// </summary>
         /// <param name="endpoints">
         /// List of endpoints to use for the initial
-        /// connection and recovery.
+        /// connection and recovery. See <see cref="Ssl"/> for the TLS options each endpoint uses.
         /// </param>
         /// <param name="clientProvidedName">
         /// Application-specific connection name, will be displayed in the management UI
@@ -551,6 +596,8 @@ namespace RabbitMQ.Client
         public Task<IConnection> CreateConnectionAsync(IEnumerable<AmqpTcpEndpoint> endpoints, string? clientProvidedName,
             CancellationToken cancellationToken = default)
         {
+            // The copies fix each endpoint's host, port and TLS options when the connection is created.
+            endpoints = endpoints.Select(e => e is { } endpoint ? endpoint.CloneWithSsl(endpoint.Ssl?.Clone()) : e).ToList();
             return CreateConnectionAsync(EndpointResolverFactory(endpoints), clientProvidedName, cancellationToken);
         }
 
@@ -559,6 +606,7 @@ namespace RabbitMQ.Client
         /// </summary>
         /// <param name="endpointResolver">
         /// The endpointResolver that returns the endpoints to use for the connection attempt.
+        /// See <see cref="Ssl"/> for the TLS options each endpoint uses.
         /// </param>
         /// <param name="clientProvidedName">
         /// Application-specific connection name, will be displayed in the management UI
@@ -575,6 +623,9 @@ namespace RabbitMQ.Client
             CancellationToken cancellationToken = default)
         {
             ConnectionConfig config = CreateConfig(clientProvidedName);
+            SslOption? factorySsl = Ssl?.Clone();
+            endpointResolver = new TlsEndpointResolver(endpointResolver, factorySsl is { Enabled: true } ? factorySsl : null);
+
             using Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(false);
             try
             {
@@ -643,7 +694,7 @@ namespace RabbitMQ.Client
                 HandshakeContinuationTimeout,
                 RequestedConnectionTimeout,
                 ConsumerDispatchConcurrency,
-                TracingOptions,
+                TracingOptions?.Copy(),
                 CreateFrameHandlerAsync);
         }
 
@@ -695,14 +746,7 @@ namespace RabbitMQ.Client
 
             builder.Host = HostName;
 
-            if (Port == AmqpTcpEndpoint.UseDefaultPort)
-            {
-                builder.Port = 5672;
-            }
-            else
-            {
-                builder.Port = Port;
-            }
+            builder.Port = Endpoint.Port;
 
             if (false == string.IsNullOrEmpty(UserName))
             {
@@ -724,37 +768,48 @@ namespace RabbitMQ.Client
 
         private void SetUri(Uri uri)
         {
-            Endpoint = new AmqpTcpEndpoint();
-
+            bool tls;
             if (string.Equals("amqp", uri.Scheme, StringComparison.OrdinalIgnoreCase))
             {
-                // nothing special to do
+                tls = false;
             }
             else if (string.Equals("amqps", uri.Scheme, StringComparison.OrdinalIgnoreCase))
             {
-                Ssl.Enabled = true;
-                Ssl.Version = AmqpUriSslProtocols;
-                Ssl.AcceptablePolicyErrors = SslPolicyErrors.RemoteCertificateNameMismatch;
-                Port = AmqpTcpEndpoint.DefaultAmqpSslPort;
+                tls = true;
             }
             else
             {
                 throw new ArgumentException($"Wrong scheme in AMQP URI: {uri.Scheme}");
             }
 
-            string host = uri.Host;
-            if (!string.IsNullOrEmpty(host))
+            /* C# automatically changes URIs into a canonical form
+               that has at least the path segment "/". */
+            if (uri.Segments.Length > 2)
             {
-                HostName = host;
+                throw new ArgumentException($"Multiple segments in path of AMQP URI: {string.Join(", ", uri.Segments)}");
             }
 
-            Ssl.ServerName = HostName;
-
-            int port = uri.Port;
-            if (port != -1)
+            if (false == tls && Ssl is { Enabled: true })
             {
-                Port = port;
+                throw new InvalidOperationException(
+                    "An amqp:// URI cannot turn off TLS that Ssl enables; assign Ssl a new SslOption first, or use amqps://.");
             }
+
+            // The URI decides only what it states, applied to a copy: an endpoint or connection that
+            // already holds the current SslOption must not see its TLS settings change. GHSA-7xr9-fg47-hh5x.
+            SslOption ssl = Ssl?.Clone() ?? new SslOption();
+            ssl.Enabled = tls;
+            if (tls && ssl.Version == SslProtocols.None)
+            {
+                ssl.Version = AmqpUriSslProtocols;
+            }
+
+            string host = string.IsNullOrEmpty(uri.Host) ? "localhost" : uri.Host;
+            ssl.SetServerNameFromUri(host);
+
+            HostName = host;
+            Port = uri.Port != -1 ? uri.Port
+                : tls ? AmqpTcpEndpoint.DefaultAmqpSslPort : Protocols.DefaultProtocol.DefaultPort;
 
             string userInfo = uri.UserInfo;
             if (!string.IsNullOrEmpty(userInfo))
@@ -771,17 +826,12 @@ namespace RabbitMQ.Client
                 }
             }
 
-            /* C# automatically changes URIs into a canonical form
-               that has at least the path segment "/". */
-            if (uri.Segments.Length > 2)
-            {
-                throw new ArgumentException($"Multiple segments in path of AMQP URI: {string.Join(", ", uri.Segments)}");
-            }
-
             if (uri.Segments.Length == 2)
             {
                 VirtualHost = UriDecode(uri.Segments[1]);
             }
+
+            Ssl = ssl;
         }
 
         ///<summary>
@@ -790,11 +840,6 @@ namespace RabbitMQ.Client
         private static string UriDecode(string uri)
         {
             return Uri.UnescapeDataString(uri.Replace("+", "%2B"));
-        }
-
-        private List<AmqpTcpEndpoint> LocalEndpoints()
-        {
-            return new List<AmqpTcpEndpoint> { Endpoint };
         }
 
         [return: NotNullIfNotNull(nameof(clientProvidedName))]
@@ -809,6 +854,32 @@ namespace RabbitMQ.Client
             }
 
             return clientProvidedName;
+        }
+
+        // Recovery reuses the resolver. Each endpoint it yields gets its own copy of the options, so no
+        // SslOption the caller can reach, including IConnection.Endpoint's, changes an attempt in progress. GHSA-5wrf-cc49-8x6j.
+        internal sealed class TlsEndpointResolver : IEndpointResolver
+        {
+            private readonly IEndpointResolver _inner;
+            private readonly SslOption? _factorySsl;
+
+            internal TlsEndpointResolver(IEndpointResolver inner, SslOption? factorySsl)
+            {
+                _inner = inner;
+                _factorySsl = factorySsl;
+            }
+
+            public IEnumerable<AmqpTcpEndpoint> All()
+            {
+                return _inner.All().Select(e => e is { } endpoint ? WithOwnCopyOfSsl(endpoint) : e);
+            }
+
+            private AmqpTcpEndpoint WithOwnCopyOfSsl(AmqpTcpEndpoint endpoint)
+            {
+                // Copies before deciding, so a concurrent change to the caller's instance cannot slip between.
+                SslOption? own = endpoint.Ssl?.Clone();
+                return endpoint.CloneWithSsl(own is { Enabled: true } ? own : _factorySsl?.Clone() ?? own);
+            }
         }
     }
 }

@@ -73,10 +73,11 @@ add_issue() {
 categorize_labels() {
     local -r labels="$1"
 
-    if echo "$labels" | jq -e 'map(.name) | index("bug")' > /dev/null 2>&1
+    # C-bug and C-enhancement replaced bug and enhancement in #1959.
+    if echo "$labels" | jq -e 'any(.[].name; . == "bug" or . == "C-bug")' > /dev/null 2>&1
     then
         echo 'bug'
-    elif echo "$labels" | jq -e 'map(.name) | index("enhancement")' > /dev/null 2>&1
+    elif echo "$labels" | jq -e 'any(.[].name; . == "enhancement" or . == "C-enhancement")' > /dev/null 2>&1
     then
         echo 'enhancement'
     else
@@ -93,6 +94,7 @@ do
 done < <(gh issue list \
     --state closed \
     --milestone "$milestone" \
+    --limit 1000 \
     --json number,title,labels \
     --jq '.[] | [.number, .title, (.labels | tojson)] | @tsv')
 
@@ -118,6 +120,7 @@ do
 done < <(gh pr list \
     --state merged \
     --search "milestone:$milestone" \
+    --limit 1000 \
     --json number,title,author,closingIssuesReferences \
     --jq '.[] | [.number, .title, .author.login, (.closingIssuesReferences | tojson)] | @tsv')
 

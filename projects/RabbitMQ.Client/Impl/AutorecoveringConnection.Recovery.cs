@@ -218,7 +218,8 @@ namespace RabbitMQ.Client.Impl
 
             if (task != null)
             {
-                using var timeoutTokenSource = new CancellationTokenSource(_config.RequestedConnectionTimeout);
+                using var timeoutTokenSource = new CancellationTokenSource(
+                    InternalConstants.ClampToCancellationTokenSourceDelay(_config.RequestedConnectionTimeout));
                 using var lts = CancellationTokenSource.CreateLinkedTokenSource(timeoutTokenSource.Token, cancellationToken);
                 try
                 {
@@ -236,7 +237,7 @@ namespace RabbitMQ.Client.Impl
                         // called), which aborted the WaitAsync above. We do NOT rethrow: a
                         // caller-cancelled close should complete quietly rather than surface an
                         // OperationCanceledException (this mirrors the abort path in
-                        // Connection.CloseAsync). Note the recovery loop has been signalled to
+                        // Connection.CloseAsync). Note the recovery loop has been signaled to
                         // cancel via _recoveryCancellationTokenSource but is NOT awaited here, so
                         // it may still be unwinding when this returns; cancellation is cooperative.
                     }
@@ -311,7 +312,7 @@ namespace RabbitMQ.Client.Impl
                  * the client never added to the channel's ConsumerDispatcher, so from then on every
                  * delivery for that consumer tag resolves to the FallbackConsumer and is discarded
                  * without being acked. With a non-zero prefetch the broker then waits forever for an
-                 * acknowledgement that cannot come, and the queue stops being consumed for good -
+                 * acknowledgment that cannot come, and the queue stops being consumed for good -
                  * silently, on a connection and channel that both still report IsOpen.
                  *
                  * https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/1993
@@ -386,7 +387,18 @@ namespace RabbitMQ.Client.Impl
             }
             catch (Exception e)
             {
-                ESLog.Error("Exception when recovering connection. Will try again after retry interval.", e);
+                // A cancelled token means close or dispose stopped recovery: still abort what it
+                // opened, since CloseAsync may not have waited, but as a normal close. #2037.
+                bool closing = cancellationToken.IsCancellationRequested;
+                if (closing)
+                {
+                    ESLog.Info("Connection recovery cancelled because the connection is closing.");
+                }
+                else
+                {
+                    ESLog.Error("Exception when recovering connection. Will try again after retry interval.", e);
+                }
+
                 try
                 {
                     /*
@@ -400,7 +412,9 @@ namespace RabbitMQ.Client.Impl
                      */
                     if (_innerConnection?.IsOpen == true)
                     {
-                        await _innerConnection.AbortAsync(Constants.InternalError, "FailedAutoRecovery",
+                        await _innerConnection.AbortAsync(
+                                (ushort)(closing ? Constants.ReplySuccess : Constants.InternalError),
+                                closing ? "ClosedDuringRecovery" : "FailedAutoRecovery",
                                 InternalConstants.MaxConnectionAbortTimeout)
                             .ConfigureAwait(false);
                     }
@@ -408,6 +422,14 @@ namespace RabbitMQ.Client.Impl
                 catch (Exception e2)
                 {
                     ESLog.Warn("Exception when aborting previous auto recovery connection.", e2);
+                }
+
+                // Reconnection failures raise this in TryRecoverConnectionDelegateAsync; topology and
+                // channel failures land here. Re-read the token: the abort runs shutdown handlers. #2014.
+                if (false == cancellationToken.IsCancellationRequested && false == _connectionRecoveryErrorAsyncWrapper.IsEmpty)
+                {
+                    await _connectionRecoveryErrorAsyncWrapper.InvokeAsync(this, new ConnectionRecoveryErrorEventArgs(e, cancellationToken))
+                        .ConfigureAwait(false);
                 }
             }
 
@@ -470,8 +492,16 @@ namespace RabbitMQ.Client.Impl
                 throw new InvalidOperationException("recordedEntitiesSemaphore must be held");
             }
 
-            foreach (RecordedExchange recordedExchange in _recordedExchanges.Values.Where(x => _config.TopologyRecoveryFilter?.ExchangeFilter(x) ?? true))
+            // Names, not records: the exception handler runs with the semaphore released and can add,
+            // delete or replace a record, so each is read as it stands when its turn comes. #2182.
+            foreach (string exchangeName in _recordedExchanges.Keys.ToArray())
             {
+                if (!_recordedExchanges.TryGetValue(exchangeName, out RecordedExchange recordedExchange)
+                    || !(_config.TopologyRecoveryFilter?.ExchangeFilter(recordedExchange) ?? true))
+                {
+                    continue;
+                }
+
                 try
                 {
                     IChannel channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -615,7 +645,7 @@ namespace RabbitMQ.Client.Impl
                 {
                     foreach (RecordedBinding b in _recordedBindings.ToArray())
                     {
-                        if (b.Destination == oldName)
+                        if (b.IsQueueBinding && b.Destination == oldName)
                         {
                             _recordedBindings.Remove(b);
                             _recordedBindings.Add(new RecordedBinding(newName, b));
@@ -649,8 +679,14 @@ namespace RabbitMQ.Client.Impl
                 throw new InvalidOperationException("recordedEntitiesSemaphore must be held");
             }
 
-            foreach (RecordedBinding binding in _recordedBindings.Where(x => _config.TopologyRecoveryFilter?.BindingFilter(x) ?? true))
+            // A snapshot: the exception handler runs with the semaphore released and can change the set. #2147.
+            foreach (RecordedBinding binding in _recordedBindings.Where(x => _config.TopologyRecoveryFilter?.BindingFilter(x) ?? true).ToArray())
             {
+                if (!_recordedBindings.Contains(binding))
+                {
+                    continue;
+                }
+
                 try
                 {
                     IChannel channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -696,7 +732,7 @@ namespace RabbitMQ.Client.Impl
 
         // Both parameters are deliberately non-optional: a defaulted token would silently
         // reintroduce #1997 at a future call site.
-        internal async ValueTask RecoverConsumersAsync(AutorecoveringChannel channelToRecover, IChannel channelToUse,
+        internal async ValueTask RecoverConsumersAsync(AutorecoveringChannel channelToRecover, RecoveryAwareChannel channelToUse,
             bool recordedEntitiesSemaphoreHeld, CancellationToken cancellationToken)
         {
             if (_disposed)
@@ -712,6 +748,13 @@ namespace RabbitMQ.Client.Impl
             foreach (RecordedConsumer consumer in _recordedConsumers.Values.Where(x => _config.TopologyRecoveryFilter?.ConsumerFilter(x) ?? true).ToArray())
             {
                 if (consumer.Channel != channelToRecover)
+                {
+                    continue;
+                }
+
+                // Skip a tag the application already has live on the new channel. Checked before RecoveringConsumerAsync,
+                // whose handlers edit arguments that only a recovered consumer sends. #2080, docs/internal/channel-state-across-recovery.md.
+                if (channelToUse.ConsumerDispatcher.IsRegisteredConsumer(consumer.ConsumerTag))
                 {
                     continue;
                 }
@@ -733,7 +776,7 @@ namespace RabbitMQ.Client.Impl
                          * Deliberately not the recovery token. A cancelled re-acquire escapes
                          * without the semaphore, and the outer finally then releases one it does not
                          * hold, raising SemaphoreFullException and replacing the real cancellation
-                         * with a 541. Waiting untokenised is bounded here, and issue #2038 is a
+                         * with a 541. Waiting untokenized is bounded here, and issue #2038 is a
                          * pre-existing deadlock that does not reach it. Both arguments are in
                          * docs/internal/connection-shutdown-and-cancellation.md, issue #1997.
                          */
@@ -742,10 +785,17 @@ namespace RabbitMQ.Client.Impl
                     }
                 }
 
+                // Again: the handler ran with the semaphore released and may have subscribed with this tag.
+                if (channelToUse.ConsumerDispatcher.IsRegisteredConsumer(consumer.ConsumerTag))
+                {
+                    continue;
+                }
+
                 string oldTag = consumer.ConsumerTag;
+                string? newTag = null;
                 try
                 {
-                    string newTag = await consumer.RecoverAsync(channelToUse, cancellationToken)
+                    newTag = await consumer.RecoverAsync(channelToUse, cancellationToken)
                         .ConfigureAwait(false);
                     RecordedConsumer consumerWithNewConsumerTag = RecordedConsumer.WithNewConsumerTag(newTag, consumer);
                     UpdateConsumer(oldTag, newTag, consumerWithNewConsumerTag);
@@ -765,6 +815,11 @@ namespace RabbitMQ.Client.Impl
                                 .ConfigureAwait(false);
                         }
                     }
+                }
+                catch (InvalidOperationException) when (newTag is null && channelToUse.ConsumerDispatcher.IsRegisteredConsumer(oldTag))
+                {
+                    // An application consume of this tag got consume-ok while ours waited on _rpcSemaphore.
+                    // #2080, docs/internal/channel-state-across-recovery.md.
                 }
                 catch (Exception ex)
                 {

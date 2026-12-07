@@ -52,6 +52,8 @@ namespace RabbitMQ.Client.Impl
 
         internal int RecordedChannelsCount => _channels.Count;
 
+        internal int RecordedConsumersCount => _recordedConsumers.Count;
+
         internal async ValueTask RecordExchangeAsync(RecordedExchange exchange,
             bool recordedEntitiesSemaphoreHeld)
         {
@@ -84,7 +86,7 @@ namespace RabbitMQ.Client.Impl
             _recordedExchanges[exchange.Name] = exchange;
         }
 
-        internal async ValueTask DeleteRecordedExchangeAsync(string exchangeName,
+        internal async ValueTask DeleteRecordedExchangeAsync(string exchangeName, bool ifUnused,
             bool recordedEntitiesSemaphoreHeld, CancellationToken cancellationToken)
         {
             if (_disposed)
@@ -94,7 +96,7 @@ namespace RabbitMQ.Client.Impl
 
             if (recordedEntitiesSemaphoreHeld)
             {
-                await DoDeleteRecordedExchangeAsync(exchangeName, cancellationToken)
+                await DoDeleteRecordedExchangeAsync(exchangeName, ifUnused, cancellationToken)
                         .ConfigureAwait(false);
             }
             else
@@ -103,7 +105,7 @@ namespace RabbitMQ.Client.Impl
                     .ConfigureAwait(false);
                 try
                 {
-                    await DoDeleteRecordedExchangeAsync(exchangeName, cancellationToken)
+                    await DoDeleteRecordedExchangeAsync(exchangeName, ifUnused, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 finally
@@ -112,19 +114,28 @@ namespace RabbitMQ.Client.Impl
                 }
             }
 
-            async Task DoDeleteRecordedExchangeAsync(string exchangeName, CancellationToken cancellationToken)
+            async Task DoDeleteRecordedExchangeAsync(string exchangeName, bool ifUnused, CancellationToken cancellationToken)
             {
                 _recordedExchanges.Remove(exchangeName);
 
-                // find bindings that need removal, check if some auto-delete exchanges might need the same
+                // The broker drops bindings into and out of the exchange, and only bindings to an exchange:
+                // a queue can share its name. #2180, #2181.
                 foreach (RecordedBinding binding in _recordedBindings.ToArray())
                 {
-                    if (binding.Destination == exchangeName)
+                    if (!binding.IsQueueBinding && binding.Destination == exchangeName)
                     {
                         await DeleteRecordedBindingAsync(binding,
                             recordedEntitiesSemaphoreHeld: true, cancellationToken)
                                 .ConfigureAwait(false);
                         await DeleteAutoDeleteExchangeAsync(binding.Source,
+                            recordedEntitiesSemaphoreHeld: true, cancellationToken)
+                                .ConfigureAwait(false);
+                    }
+                    else if (binding.Source == exchangeName && !ifUnused)
+                    {
+                        // ifUnused succeeds only with no outgoing bindings, and a refused noWait delete must
+                        // keep them. An auto-delete destination depends on its own outgoing bindings: no cascade.
+                        await DeleteRecordedBindingAsync(binding,
                             recordedEntitiesSemaphoreHeld: true, cancellationToken)
                                 .ConfigureAwait(false);
                     }
@@ -167,6 +178,16 @@ namespace RabbitMQ.Client.Impl
                 {
                     // last binding where this exchange is the source is gone, remove recorded exchange if it is auto-deleted.
                     _recordedExchanges.Remove(exchangeName);
+
+                    // The broker deletes the bindings into the exchange with it; replaying one would fail recovery. #2147.
+                    foreach (RecordedBinding binding in _recordedBindings.ToArray())
+                    {
+                        if (!binding.IsQueueBinding && binding.Destination == exchangeName)
+                        {
+                            DoDeleteRecordedBinding(binding);
+                            DoDeleteAutoDeleteExchange(binding.Source);
+                        }
+                    }
                 }
             }
 
@@ -253,7 +274,8 @@ namespace RabbitMQ.Client.Impl
                 // find bindings that need removal, check if some auto-delete exchanges might need the same
                 foreach (RecordedBinding binding in _recordedBindings.ToArray())
                 {
-                    if (binding.Destination == queueName)
+                    // #2181, see DoDeleteRecordedExchangeAsync.
+                    if (binding.IsQueueBinding && binding.Destination == queueName)
                     {
                         await DeleteRecordedBindingAsync(binding,
                             recordedEntitiesSemaphoreHeld: true, cancellationToken)
@@ -426,7 +448,8 @@ namespace RabbitMQ.Client.Impl
                     // remove bindings targeting this queue; also cascade to auto-delete exchanges
                     foreach (RecordedBinding binding in _recordedBindings.ToArray())
                     {
-                        if (binding.Destination == queue)
+                        // #2181, see DoDeleteRecordedExchangeAsync.
+                        if (binding.IsQueueBinding && binding.Destination == queue)
                         {
                             DoDeleteRecordedBinding(binding);
                             DoDeleteAutoDeleteExchange(binding.Source);
@@ -486,8 +509,7 @@ namespace RabbitMQ.Client.Impl
 
             if (recordedEntitiesSemaphoreHeld)
             {
-                await DoDeleteRecordedConsumersAsync(channel)
-                    .ConfigureAwait(false);
+                DoDeleteRecordedConsumers(channel);
             }
             else
             {
@@ -495,8 +517,7 @@ namespace RabbitMQ.Client.Impl
                     .ConfigureAwait(false);
                 try
                 {
-                    await DoDeleteRecordedConsumersAsync(channel)
-                        .ConfigureAwait(false);
+                    DoDeleteRecordedConsumers(channel);
                 }
                 finally
                 {
@@ -523,12 +544,13 @@ namespace RabbitMQ.Client.Impl
             }
         }
 
-        private async Task DoDeleteRecordedConsumersAsync(AutorecoveringChannel channel)
+        // By owner, not by tag: another channel may have consumed with a tag this one used. #2149.
+        private void DoDeleteRecordedConsumers(AutorecoveringChannel channel)
         {
-            foreach (string ct in channel.ConsumerTags)
+            foreach (RecordedConsumer recordedConsumer in _recordedConsumers.Values
+                .Where(c => ReferenceEquals(c.Channel, channel)).ToArray())
             {
-                await DeleteRecordedConsumerAsync(ct, recordedEntitiesSemaphoreHeld: true)
-                    .ConfigureAwait(false);
+                DoDeleteRecordedConsumer(recordedConsumer.ConsumerTag);
             }
         }
 

@@ -30,10 +30,12 @@
 //---------------------------------------------------------------------------
 
 using System;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
 using RabbitMQ.Client.Impl;
@@ -112,7 +114,7 @@ namespace Test.Integration
              * full close timeout before throwing a bare OperationCanceledException --
              * the 30-second net472 CI failure in #1968. It was 30 seconds because every
              * value below that was floored to it; since #1973 the caller's value is
-             * honoured, so the same failure would now last however long the caller asked
+             * honored, so the same failure would now last however long the caller asked
              * for.
              *
              * Two direct closes are the minimal deterministic form of that race.
@@ -445,6 +447,43 @@ namespace Test.Integration
                 // Closing the connection must not re-fire the already-closed channel's shutdown.
                 await conn.CloseAsync();
                 Assert.Equal(1, Volatile.Read(ref shutdownCount));
+            }
+            finally
+            {
+                await conn.DisposeAsync();
+            }
+        }
+
+        [Fact]
+        public async Task TestPeerCloseReasonSurvivesStoppedWriteLoop_GH2066()
+        {
+            ConnectionFactory cf = CreateConnectionFactory();
+            cf.AutomaticRecoveryEnabled = false;
+
+            var conn = (Connection)await CreateConnectionAsyncWithRetries(cf);
+            using var util = new Util(_output);
+            try
+            {
+                var shutdownTcs = new TaskCompletionSource<ShutdownEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+                conn.ConnectionShutdownAsync += (_, args) =>
+                {
+                    shutdownTcs.TrySetResult(args);
+                    return Task.CompletedTask;
+                };
+
+                // Stop writes without a socket failure so the peer close still reaches the receive loop.
+                var frameHandler = (SocketFrameHandler)conn.FrameHandler;
+                var writer = (ChannelWriter<OutgoingFrame>)typeof(SocketFrameHandler)
+                    .GetField("_channelWriter", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(frameHandler)!;
+                Assert.True(writer.TryComplete());
+
+                await util.CloseConnectionAsync(cf.ClientProvidedName);
+
+                await shutdownTcs.Task.WaitAsync(WaitSpan);
+                ShutdownEventArgs reason = await shutdownTcs.Task;
+                Assert.Equal(ShutdownInitiator.Peer, reason.Initiator);
+                Assert.Equal(Constants.ConnectionForced, reason.ReplyCode);
             }
             finally
             {

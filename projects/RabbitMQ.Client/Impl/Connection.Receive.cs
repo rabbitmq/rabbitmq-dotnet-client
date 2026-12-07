@@ -31,6 +31,7 @@
 
 using System;
 using System.IO;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using RabbitMQ.Client.Events;
@@ -116,6 +117,20 @@ namespace RabbitMQ.Client.Impl
                     await HandleMainLoopExceptionAsync(ea)
                         .ConfigureAwait(false);
                 }
+            }
+            catch (Exception ex) when (_frameHandler.WriteLoopException is Exception writeLoopException
+                && ex is IOException or SocketException or ObjectDisposedException)
+            {
+                // The write loop's own socket close leaves the read reporting only the abort, so the
+                // write failure is the cause. The clauses above keep an end of stream and the rest. #2108
+                LogCloseError("Receive loop stopped after the write loop failed", ex);
+                var ea = new ShutdownEventArgs(ShutdownInitiator.Library,
+                    Constants.InternalError,
+                    ShutdownEventArgs.SafeMessage(writeLoopException),
+                    exception: writeLoopException,
+                    cancellationToken: mainLoopToken);
+                await HandleMainLoopExceptionAsync(ea)
+                    .ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -252,6 +267,12 @@ namespace RabbitMQ.Client.Impl
 
         private async Task HandleMainLoopExceptionAsync(ShutdownEventArgs reason)
         {
+            if (_frameHandler.WriteLoopException is Exception writeLoopException
+                && false == ReferenceEquals(writeLoopException, reason.Exception))
+            {
+                LogCloseError("The write loop failed before the connection closed", writeLoopException);
+            }
+
             string message = reason.GetLogMessage();
             if (false == SetCloseReason(reason))
             {

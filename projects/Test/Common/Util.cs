@@ -67,6 +67,14 @@ namespace Test
 
         public static bool IsWindows => s_isWindows;
 
+        // Publishes through the management API, which can send headers this client refuses to.
+        public Task PublishToQueueAsync(string queueName, IReadOnlyDictionary<string, object> properties, string payload)
+        {
+            var publishInfo = new EasyNetQ.Management.Client.Model.PublishInfo(queueName, payload,
+                EasyNetQ.Management.Client.Model.PayloadEncoding.String, properties);
+            return _managementClient.PublishAsync("/", "amq.default", publishInfo);
+        }
+
         public async Task CloseConnectionAsync(string connectionClientProvidedName)
         {
             ushort tries = 1;
@@ -89,8 +97,11 @@ namespace Test
                         connections = await _managementClient.GetConnectionsAsync();
                     } while (connections.Count == 0);
 
+                    // TryGetValue, not the indexer: this lists every connection on the broker, and
+                    // a client that sets no connection_name is any other AMQP library.
                     connectionToClose = connections.Where(c0 =>
-                        string.Equals((string)c0.ClientProperties["connection_name"], connectionClientProvidedName,
+                        c0.ClientProperties.TryGetValue("connection_name", out object clientProvidedName) &&
+                        string.Equals((string)clientProvidedName, connectionClientProvidedName,
                         StringComparison.InvariantCultureIgnoreCase)).FirstOrDefault();
                 }
                 catch (ArgumentNullException)

@@ -2,13 +2,13 @@
 
 This document covers what happens when recovering a single topology entity fails, why the two classification paths give different answers, and why the obvious fix for the difference does not work. Issues #1993 and #1995 are the history.
 
-**Nothing here describes a change.** This is the behaviour as it stands, plus an account of one attempt to change it that was measured to make things worse and abandoned. Read the "Why the obvious fix does not work" section before proposing a fix for #1995.
+**Nothing here describes a change.** This is the behavior as it stands, plus an account of one attempt to change it that was measured to make things worse and abandoned. Read the "Why the obvious fix does not work" section before proposing a fix for #1995.
 
 ## The two paths
 
 `RecoverExchangesAsync`, `RecoverQueuesAsync`, `RecoverBindingsAsync` and `RecoverConsumersAsync` each wrap their per-entity work in a `try`/`catch`, and each catch has two branches:
 
-- **No handler configured** (or its condition rejects this exception): `HandleTopologyRecoveryException` consults `ShouldRetryRecoveryAfter`, which treats every `OperationInterruptedException`, `TimeoutException`, and a non-cancelled `OperationCanceledException` as a connectivity problem and rethrows, failing the whole attempt so it is retried. Anything else is logged and the entity is skipped.
+- **No handler configured** (or its condition rejects this exception): `HandleTopologyRecoveryException` consults `ShouldRetryRecoveryAfter`, which treats every `OperationInterruptedException`, `TimeoutException`, and a non-cancelled `OperationCanceledException` as a connectivity problem and rethrows, failing the whole attempt so it is retried and raising `ConnectionRecoveryErrorAsync` (#2014). Anything else is logged and the entity is skipped.
 - **Handler configured**: the handler is awaited and the exception is then swallowed, so the classification added for #1993 is never consulted for anyone who installed a handler, and recovery reports success even when the entity was never recovered. **This is #1995, and it is still open.**
 
 ## Why the handler path is not just the no-handler path
@@ -54,7 +54,7 @@ Two things follow for whoever picks #1995 up:
 - Fixing it well needs at least one of a **retry cap with backoff** and a **way for a handler to signal that it handled the failure**. Neither exists today.
 - The verdict cannot be a pure function of the reply code, because the same code means different things depending on whether the channel is shared.
 
-**The first of those is contested, and a fair reading of the evidence is that it is argued rather than measured.** The counter-argument is that skip-and-continue is already `main`'s behaviour on the handler path, so a fix that adds retries *only* for the narrow unknown-fate class - an `AlreadyClosedException` whose operation was never transmitted, where the entity is definitely un-recovered - would never retry a refusal a handler had seen, and so could not livelock on one. That is not obviously wrong. What makes it doubtful is the shared consumer channel again: a channel-level refusal closes that channel whatever the client classifies it as, so the sibling consumers behind it raise exactly that unknown-fate `AlreadyClosedException`, get retried, and meet the original refusal again. The livelock would then be reached through the narrow class rather than avoided by narrowing to it.
+**The first of those is contested, and a fair reading of the evidence is that it is argued rather than measured.** The counter-argument is that skip-and-continue is already `main`'s behavior on the handler path, so a fix that adds retries *only* for the narrow unknown-fate class - an `AlreadyClosedException` whose operation was never transmitted, where the entity is definitely un-recovered - would never retry a refusal a handler had seen, and so could not livelock on one. That is not obviously wrong. What makes it doubtful is the shared consumer channel again: a channel-level refusal closes that channel whatever the client classifies it as, so the sibling consumers behind it raise exactly that unknown-fate `AlreadyClosedException`, get retried, and meet the original refusal again. The livelock would then be reached through the narrow class rather than avoided by narrowing to it.
 
 That reasoning has **not** been measured, unlike the two regressions above, so treat it as the reason to test a narrow fix rather than as a reason to reject one. Whoever picks #1995 up should build the shared-channel case first and find out.
 
@@ -72,4 +72,3 @@ Whether to restore them as XML documentation is worth deciding separately: both 
 - **#1995 itself is open**: a configured handler still bypasses the retry classification, so recovery can report success for an entity that was never recovered. Deferred past 7.3.0 because the two blockers above have to be settled first.
 - A retried attempt re-declares server-named queues under fresh names, so each retry can leave the previous attempt's durable queue on the broker, bound and unconsumed.
 - The retry loop in `RecoverConnectionAsync` has no attempt cap and no escalating backoff, so a deterministic failure that no handler can repair holds the connection in a rebuild loop every `NetworkRecoveryInterval`.
-- There is no integration coverage of the retry branch at all. One attempt was abandoned as vacuous on the grounds that `ConnectionRecoveryErrorAsync` is raised only from the reconnection path and cannot observe a failed topology attempt; that is tracked as #2014. Note that the conclusion was too strong: a failed attempt is observable without that event, because `RecoverySucceededAsync` does not fire while the loop spins and a handler's invocation count rises per attempt, which is how the measurements above were taken.

@@ -62,16 +62,15 @@ namespace RabbitMQ.Client.Impl
 
         private TaskCompletionSource<bool>? _serverOriginatedChannelCloseTcs;
 
+        // True while a broker-initiated close is still running its shutdown notification, which a
+        // dispose of this channel waits for.
+        internal bool IsNotifyingServerClose => _serverOriginatedChannelCloseTcs is { Task.IsCompleted: false };
+
         internal readonly IConsumerDispatcher ConsumerDispatcher;
 
-        /// <summary>
-        /// The tracing configuration the owning connection captured at creation, or null when the
-        /// factory set none and the deprecated process-wide statics apply. Read on the publish, get,
-        /// and deliver paths so those spans reflect this connection's configuration. Captured in the
-        /// constructor from the channel options, which already copy the values a channel needs out of
-        /// ConnectionConfig. Walking Session.Connection instead put an unguarded dereference on the
-        /// deliver path and read Session before the constructor had assigned it. See issue #1981.
-        /// </summary>
+        // The connection's copy of the factory's tracing options, from the channel options; null falls
+        // back to the process-wide default. Not read through Session.Connection: Session is unassigned when the
+        // dispatcher starts. docs/internal/opentelemetry-tracing-review.md.
         internal ConnectionTracingOptions? TracingOptions { get; }
 
         // One resolve per basic.get, shared by the hit and the empty branch. Two resolves could
@@ -81,7 +80,7 @@ namespace RabbitMQ.Client.Impl
         {
             ResolvedTracingOptions tracing = RabbitMQActivitySource.ResolveTracingOptions(TracingOptions);
             return result != null
-                ? RabbitMQActivitySource.BasicGet(result.RoutingKey, result.Exchange, result.DeliveryTag,
+                ? RabbitMQActivitySource.BasicGet(queue, result.RoutingKey, result.Exchange, result.DeliveryTag,
                     result.BasicProperties, result.Body.Length, tracing)
                 : RabbitMQActivitySource.BasicGetEmpty(queue, tracing);
         }
@@ -256,7 +255,7 @@ namespace RabbitMQ.Client.Impl
             CancellationToken cancellationToken = args.CancellationToken;
 
             bool enqueued = false;
-            // We should really try to close the channel and therefore we don't allow this to be canceled by the user
+            // We should really try to close the channel and therefore we don't allow this to be cancelled by the user
             var k = new ChannelCloseAsyncRpcContinuation(ContinuationTimeout, IsOpen ? CancellationToken.None : cancellationToken);
 
             await _rpcSemaphore.WaitAsync(k.CancellationToken)
@@ -371,7 +370,7 @@ namespace RabbitMQ.Client.Impl
             CancellationToken cancellationToken)
         {
             bool enqueued = false;
-            var k = new ConnectionSecureOrTuneAsyncRpcContinuation(ContinuationTimeout, cancellationToken);
+            var k = new ConnectionSecureOrTuneAsyncRpcContinuation(HandshakeContinuationTimeout, cancellationToken);
 
             await _rpcSemaphore.WaitAsync(k.CancellationToken)
                 .ConfigureAwait(false);
@@ -418,7 +417,7 @@ namespace RabbitMQ.Client.Impl
             CancellationToken cancellationToken)
         {
             bool enqueued = false;
-            var k = new ConnectionSecureOrTuneAsyncRpcContinuation(ContinuationTimeout, cancellationToken);
+            var k = new ConnectionSecureOrTuneAsyncRpcContinuation(HandshakeContinuationTimeout, cancellationToken);
 
             await _rpcSemaphore.WaitAsync(k.CancellationToken)
                 .ConfigureAwait(false);
@@ -697,8 +696,9 @@ namespace RabbitMQ.Client.Impl
                     {
                         // Neither _rpcSemaphore / _confirmSemaphore nor the
                         // publisher-confirmation rate limiter are disposed here. Disposing a
-                        // SemaphoreSlim with concurrent waiters strands them (#1976); the limiter
-                        // is shared with sibling and recovered channels (#1988). Reasoning in
+                        // SemaphoreSlim with concurrent waiters strands them (#1976); sibling and
+                        // recovery-rebuilt channels publish through the same limiter, and a
+                        // library-created one is left to the GC (#1988). Reasoning in
                         // docs/internal/connection-shutdown-and-cancellation.md.
                         MaybeSetExceptionOnConfirmsTcs();
                     }
@@ -762,13 +762,8 @@ namespace RabbitMQ.Client.Impl
                 await ConsumerDispatcher.DisposeAsync()
                     .ConfigureAwait(false);
 
-                /*
-                 * The publisher-confirmation rate limiter is deliberately NOT disposed: it belongs
-                 * to the CreateChannelOptions instance, is shared across every channel built from
-                 * those options, and a recovering channel reuses the same options, so disposing it
-                 * per channel breaks the survivors. The library-created default is left to the GC.
-                 * See issue #1988 and docs/internal/connection-shutdown-and-cancellation.md.
-                 */
+                // The publisher-confirmation rate limiter is not disposed here either, for the
+                // reason given on the synchronous path above.
                 _disposed = true;
             }
         }
@@ -834,25 +829,40 @@ namespace RabbitMQ.Client.Impl
         protected async Task<bool> HandleBasicCancelAsync(IncomingCommand cmd, CancellationToken cancellationToken)
         {
             string consumerTag = new BasicCancel(cmd.MethodSpan)._consumerTag;
+            bool registered = ConsumerDispatcher.IsRegisteredConsumer(consumerTag);
+
+            // Queued before the consumer hears of the cancel, and not awaited: the reply must stay
+            // ahead of a re-consume under the same tag, and the receive loop must not wait for room
+            // in the write queue. #2096.
+            if (IsOpen && Session.ServerAcceptsConsumerCancelOk && registered)
+            {
+                _ = SendBasicCancelOkAsync(consumerTag, cancellationToken);
+            }
+
             await ConsumerDispatcher.HandleBasicCancelAsync(consumerTag, cancellationToken)
                 .ConfigureAwait(false);
 
-            if (IsOpen && Session.ServerAcceptsConsumerCancelOk)
-            {
-                try
-                {
-                    var method = new BasicCancelOk(consumerTag);
-                    await ModelSendAsync(in method, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is IOException or AlreadyClosedException)
-                {
-                    // Ignored. The channel or connection may have closed
-                    // between the IsOpen check and the send.
-                }
-            }
-
             return true;
+        }
+
+        private async Task SendBasicCancelOkAsync(string consumerTag, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var method = new BasicCancelOk(consumerTag);
+                await ModelSendAsync(in method, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or AlreadyClosedException or OperationCanceledException
+                or System.Threading.Channels.ChannelClosedException)
+            {
+                // Ignored. The channel or connection closed after the IsOpen check, or the write
+                // loop stopped (#2066).
+            }
+            catch (Exception ex)
+            {
+                Logging.ESLog.Error("Sending basic.cancel-ok failed unexpectedly.", ex);
+            }
         }
 
         protected async Task<bool> HandleBasicDeliverAsync(IncomingCommand cmd, CancellationToken cancellationToken)
@@ -985,8 +995,16 @@ namespace RabbitMQ.Client.Impl
                  * because ClosedViaPeerAsync will stop the main loop
                  */
                 var replyMethod = new ConnectionCloseOk();
-                await ModelSendAsync(in replyMethod, cancellationToken)
-                    .ConfigureAwait(false);
+                try
+                {
+                    await ModelSendAsync(in replyMethod, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (System.Threading.Channels.ChannelClosedException)
+                {
+                    // The write loop has stopped; the peer's reason must still be recorded.
+                    // #2066, docs/internal/connection-shutdown-and-cancellation.md.
+                }
 
                 await Session.Connection.ClosedViaPeerAsync(reason)
                     .ConfigureAwait(false);
@@ -1011,8 +1029,8 @@ namespace RabbitMQ.Client.Impl
         {
             using (var k = (ConnectionSecureOrTuneAsyncRpcContinuation)_continuationQueue.Next())
             {
-                await k.HandleCommandAsync(new IncomingCommand())
-                    .ConfigureAwait(false); // release the continuation.
+                await k.HandleCommandAsync(cmd)
+                    .ConfigureAwait(false);
                 return true;
             }
         }
@@ -1031,7 +1049,8 @@ namespace RabbitMQ.Client.Impl
                 var method = new ConnectionStart(cmd.MethodSpan);
                 var details = new ConnectionStartDetails(method._locales, method._mechanisms,
                     method._serverProperties, method._versionMajor, method._versionMinor);
-                m_connectionStartCell.SetResult(details);
+                // TrySetResult: the handshake timeout may already have completed it. #1871.
+                m_connectionStartCell.TrySetResult(details);
                 m_connectionStartCell = null;
             }
 
@@ -1121,6 +1140,9 @@ namespace RabbitMQ.Client.Impl
                     catch (OperationCanceledException)
                     {
                         _continuationQueue.RpcCanceled(k.ResponseReceived, k.HandledProtocolCommandIds);
+                        // The late cancel-ok is discarded, and basic.cancel is already on the wire, so the broker
+                        // handles it before any later basic.consume on this channel. #2080, docs/internal/channel-state-across-recovery.md.
+                        ConsumerDispatcher.GetAndRemoveConsumer(consumerTag);
                         throw;
                     }
                 }
@@ -1149,6 +1171,13 @@ namespace RabbitMQ.Client.Impl
 
             try
             {
+                // The broker answers a reused tag by closing the whole connection with 530. Checked under _rpcSemaphore,
+                // after any earlier BasicCancelAsync removed its tag, and only while open: shutdown handlers run first.
+                if (IsOpen && false == string.IsNullOrEmpty(consumerTag) && ConsumerDispatcher.IsRegisteredConsumer(consumerTag))
+                {
+                    throw new InvalidOperationException($"consumer tag '{consumerTag}' is already in use on this channel");
+                }
+
                 k.StartTimeout();
 
                 enqueued = Enqueue(k);

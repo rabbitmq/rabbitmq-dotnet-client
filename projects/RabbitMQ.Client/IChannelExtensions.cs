@@ -51,6 +51,10 @@ namespace RabbitMQ.Client
                 cancellationToken);
 
         /// <summary>Asynchronously start a Basic content-class consumer.</summary>
+        /// <exception cref="InvalidOperationException">
+        /// <paramref name="consumerTag"/> is non-empty and already in use by a consumer on this channel,
+        /// including one restored by automatic recovery. Nothing is sent.
+        /// </exception>
         public static Task<string> BasicConsumeAsync(this IChannel channel,
             string queue,
             bool autoAck,
@@ -62,6 +66,10 @@ namespace RabbitMQ.Client
                 cancellationToken);
 
         /// <summary>Asynchronously start a Basic content-class consumer.</summary>
+        /// <exception cref="InvalidOperationException">
+        /// <paramref name="consumerTag"/> is non-empty and already in use by a consumer on this channel,
+        /// including one restored by automatic recovery. Nothing is sent.
+        /// </exception>
         public static Task<string> BasicConsumeAsync(this IChannel channel,
             string queue,
             bool autoAck,
@@ -91,10 +99,14 @@ namespace RabbitMQ.Client
             T basicProperties,
             ReadOnlyMemory<byte> body,
             CancellationToken cancellationToken = default)
-            where T : IReadOnlyBasicProperties, IAmqpHeader =>
-            channel.BasicPublishAsync(exchange: addr.ExchangeName, routingKey: addr.RoutingKey,
+            where T : IReadOnlyBasicProperties, IAmqpHeader
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(addr, null, nameof(addr));
+            return channel.BasicPublishAsync(exchange: addr.ExchangeName, routingKey: addr.RoutingKey,
                 mandatory: false, basicProperties: basicProperties, body: body,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(string, string, bool, TProperties, ReadOnlyMemory{byte}, IDisposable, CancellationToken)"/>
@@ -103,7 +115,7 @@ namespace RabbitMQ.Client
         /// <param name="addr">The destination address.</param>
         /// <param name="basicProperties">The message properties.</param>
         /// <param name="body">The message body.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -116,10 +128,14 @@ namespace RabbitMQ.Client
             ReadOnlyMemory<byte> body,
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
-            where T : IReadOnlyBasicProperties, IAmqpHeader =>
-            channel.BasicPublishAsync(exchange: addr.ExchangeName, routingKey: addr.RoutingKey,
+            where T : IReadOnlyBasicProperties, IAmqpHeader
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(addr, bodyOwner, nameof(addr));
+            return channel.BasicPublishAsync(exchange: addr.ExchangeName, routingKey: addr.RoutingKey,
                 mandatory: false, basicProperties: basicProperties, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(string, string, bool, TProperties, ReadOnlyMemory{byte}, CancellationToken)"/>
@@ -138,10 +154,13 @@ namespace RabbitMQ.Client
             string exchange,
             string routingKey,
             ReadOnlyMemory<byte> body,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(string, string, bool, TProperties, ReadOnlyMemory{byte}, IDisposable, CancellationToken)"/>
@@ -150,7 +169,7 @@ namespace RabbitMQ.Client
         /// <param name="exchange">The exchange.</param>
         /// <param name="routingKey">The routing key.</param>
         /// <param name="body">The message body.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -162,10 +181,13 @@ namespace RabbitMQ.Client
             string routingKey,
             ReadOnlyMemory<byte> body,
             IDisposable? bodyOwner,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(CachedString, CachedString, bool, TProperties, ReadOnlyMemory{byte}, CancellationToken)" />
@@ -184,10 +206,13 @@ namespace RabbitMQ.Client
             CachedString exchange,
             CachedString routingKey,
             ReadOnlyMemory<byte> body,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(CachedString, CachedString, bool, TProperties, ReadOnlyMemory{byte}, IDisposable, CancellationToken)"/>
@@ -196,7 +221,7 @@ namespace RabbitMQ.Client
         /// <param name="exchange">The exchange.</param>
         /// <param name="routingKey">The routing key.</param>
         /// <param name="body">The message body.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -208,10 +233,13 @@ namespace RabbitMQ.Client
             CachedString routingKey,
             ReadOnlyMemory<byte> body,
             IDisposable? bodyOwner,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(string, string, bool, TProperties, ReadOnlyMemory{byte}, CancellationToken)"/>
@@ -232,10 +260,13 @@ namespace RabbitMQ.Client
             string routingKey,
             bool mandatory,
             ReadOnlyMemory<byte> body,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(string, string, bool, TProperties, ReadOnlyMemory{byte}, IDisposable, CancellationToken)"/>
@@ -245,7 +276,7 @@ namespace RabbitMQ.Client
         /// <param name="routingKey">The routing key.</param>
         /// <param name="mandatory">If set to <c>true</c>, the message must route to a queue.</param>
         /// <param name="body">The message body.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -258,10 +289,13 @@ namespace RabbitMQ.Client
             bool mandatory,
             ReadOnlyMemory<byte> body,
             IDisposable? bodyOwner,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(CachedString, CachedString, bool, TProperties, ReadOnlyMemory{byte}, CancellationToken)" />
@@ -282,10 +316,13 @@ namespace RabbitMQ.Client
             CachedString routingKey,
             bool mandatory,
             ReadOnlyMemory<byte> body,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(CachedString, CachedString, bool, TProperties, ReadOnlyMemory{byte}, IDisposable, CancellationToken)"/>
@@ -295,7 +332,7 @@ namespace RabbitMQ.Client
         /// <param name="routingKey">The routing key.</param>
         /// <param name="mandatory">If set to <c>true</c>, the message must route to a queue.</param>
         /// <param name="body">The message body.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -308,10 +345,13 @@ namespace RabbitMQ.Client
             bool mandatory,
             ReadOnlyMemory<byte> body,
             IDisposable? bodyOwner,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(string, string, bool, TProperties, ReadOnlySequence{byte}, IDisposable, CancellationToken)"/>
@@ -320,7 +360,7 @@ namespace RabbitMQ.Client
         /// <param name="addr">The destination address.</param>
         /// <param name="basicProperties">The message properties.</param>
         /// <param name="body">The message body, which may be spread over several segments.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -334,10 +374,14 @@ namespace RabbitMQ.Client
             ReadOnlySequence<byte> body,
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
-            where T : IReadOnlyBasicProperties, IAmqpHeader =>
-            channel.BasicPublishAsync(exchange: addr.ExchangeName, routingKey: addr.RoutingKey,
+            where T : IReadOnlyBasicProperties, IAmqpHeader
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(addr, bodyOwner, nameof(addr));
+            return channel.BasicPublishAsync(exchange: addr.ExchangeName, routingKey: addr.RoutingKey,
                 mandatory: false, basicProperties: basicProperties, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(string, string, bool, TProperties, ReadOnlySequence{byte}, IDisposable, CancellationToken)"/>
@@ -346,7 +390,7 @@ namespace RabbitMQ.Client
         /// <param name="exchange">The exchange.</param>
         /// <param name="routingKey">The routing key.</param>
         /// <param name="body">The message body, which may be spread over several segments.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -359,10 +403,13 @@ namespace RabbitMQ.Client
             string routingKey,
             ReadOnlySequence<byte> body,
             IDisposable? bodyOwner,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(string, string, bool, TProperties, ReadOnlySequence{byte}, IDisposable, CancellationToken)"/>
@@ -372,7 +419,7 @@ namespace RabbitMQ.Client
         /// <param name="routingKey">The routing key.</param>
         /// <param name="mandatory">If set to <c>true</c>, the message must route to a queue.</param>
         /// <param name="body">The message body, which may be spread over several segments.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -386,10 +433,13 @@ namespace RabbitMQ.Client
             bool mandatory,
             ReadOnlySequence<byte> body,
             IDisposable? bodyOwner,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(CachedString, CachedString, bool, TProperties, ReadOnlySequence{byte}, IDisposable, CancellationToken)"/>
@@ -398,7 +448,7 @@ namespace RabbitMQ.Client
         /// <param name="exchange">The exchange.</param>
         /// <param name="routingKey">The routing key.</param>
         /// <param name="body">The message body, which may be spread over several segments.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -411,10 +461,13 @@ namespace RabbitMQ.Client
             CachedString routingKey,
             ReadOnlySequence<byte> body,
             IDisposable? bodyOwner,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
+        }
 
         /// <summary>
         /// (Extension method) Convenience overload of <see cref="IChannel.BasicPublishAsync{TProperties}(CachedString, CachedString, bool, TProperties, ReadOnlySequence{byte}, IDisposable, CancellationToken)"/>
@@ -424,7 +477,7 @@ namespace RabbitMQ.Client
         /// <param name="routingKey">The routing key.</param>
         /// <param name="mandatory">If set to <c>true</c>, the message must route to a queue.</param>
         /// <param name="body">The message body, which may be spread over several segments.</param>
-        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal.</param>
+        /// <param name="bodyOwner">An optional <see cref="IDisposable"/> instance responsible for releasing or returning the memory used by the message body once publication is complete. Pass <c>null</c> if the body memory does not require disposal. Its <see cref="IDisposable.Dispose"/> may run on the connection's I/O loop, so it must not block or wait on this connection.</param>
         /// <param name="cancellationToken">CancellationToken for this operation.</param>
         /// <remarks>
         /// Routing key must be shorter than 255 bytes.
@@ -438,10 +491,13 @@ namespace RabbitMQ.Client
             bool mandatory,
             ReadOnlySequence<byte> body,
             IDisposable? bodyOwner,
-            CancellationToken cancellationToken = default) =>
-            channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
+            CancellationToken cancellationToken = default)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
+        }
 
         /// <summary>
         /// Asynchronously declare a queue.

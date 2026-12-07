@@ -34,9 +34,9 @@ using System.Diagnostics;
 namespace RabbitMQ.Client
 {
     /// <summary>
-    /// Tracing configuration owned by a connection. Set it on
-    /// <see cref="ConnectionFactory.TracingOptions"/> to configure the connections that factory
-    /// creates.
+    /// Tracing configuration for the connections a factory creates. Set it on
+    /// <see cref="ConnectionFactory.TracingOptions"/>; a member left <see langword="null"/> falls back to
+    /// the process-wide default.
     /// </summary>
     /// <remarks>
     /// Every member is nullable and <see langword="null"/> means "inherit", resolved per member
@@ -46,21 +46,35 @@ namespace RabbitMQ.Client
     public sealed class ConnectionTracingOptions
     {
         /// <summary>
-        /// Use the routing key as the operation name of a publish span.
+        /// Append the destination - <c>messaging.destination.name</c>, of which the routing key is
+        /// one component - to publish, delivery and fetch span names. Set it to
+        /// <see langword="false"/> for bare operation names where a high-cardinality routing key or
+        /// a server-named queue would make span names unusable as an aggregation key.
         /// <see langword="null"/> inherits.
+        /// <para>
+        /// The name predates the behavior; before 7.3.0 only the routing key was appended.
+        /// </para>
         /// </summary>
         public bool? UseRoutingKeyAsOperationName { get; set; }
 
         /// <summary>
-        /// Make the publisher's span the parent of the consumer's span rather than a link.
-        /// <see langword="null"/> inherits.
+        /// Make the publisher's span the parent of the consumer's span. Whenever a context is extracted
+        /// from the message, the consumer's span also links to the publisher's, in both modes. <see langword="null"/> inherits.
         /// </summary>
         public bool? UsePublisherAsParent { get; set; }
 
         /// <summary>
+        /// Emit <c>messaging.message.body.size</c> on publish, delivery and fetch spans, and
+        /// <c>messaging.message.envelope.size</c> on publish spans. Both are Opt-In in the semantic
+        /// convention, so they are off unless asked for. <see langword="null"/> inherits.
+        /// </summary>
+        public bool? IncludeMessageSizes { get; set; }
+
+        /// <summary>
         /// Propagates trace context into published messages and out of received ones.
-        /// <see langword="null"/> inherits, which ultimately means
-        /// <see cref="DistributedContextPropagator.Current"/>.
+        /// <see langword="null"/> uses the process-wide propagation: the client's default, which uses
+        /// <see cref="DistributedContextPropagator.Current"/>, unless the <c>RabbitMQ.Client.OpenTelemetry</c>
+        /// package or the deprecated <see cref="RabbitMQActivitySource"/> statics replaced it.
         /// </summary>
         /// <remarks>
         /// This is the supported extension point for propagation. To propagate OpenTelemetry
@@ -72,15 +86,23 @@ namespace RabbitMQ.Client
         public DistributedContextPropagator? Propagator { get; set; }
 
         // Adapting a propagator to the client's injector/extractor pair allocates two closures, so
-        // cache them per options instance rather than per operation - these options are captured once
-        // per connection, the resolve runs on every publish and delivery.
+        // cache them per options instance rather than per operation: the resolve runs on every publish
+        // and delivery.
         private PropagatorAdapter? _adapter;
 
-        internal PropagatorAdapter GetOrCreateAdapter()
+        // The copy a connection keeps, so later changes to the factory's instance cannot reach it, or tear a
+        // bool? mid-read. Copy every public member; TestConnectionTracingOptionsCopy checks that. #2152.
+        internal ConnectionTracingOptions Copy() => new ConnectionTracingOptions
         {
-            DistributedContextPropagator propagator = Propagator
-                ?? throw new System.InvalidOperationException("Propagator is null.");
+            UseRoutingKeyAsOperationName = UseRoutingKeyAsOperationName,
+            UsePublisherAsParent = UsePublisherAsParent,
+            IncludeMessageSizes = IncludeMessageSizes,
+            Propagator = Propagator
+        };
 
+        // Takes the propagator its caller read: a second read of Propagator can see it cleared. #2152.
+        internal PropagatorAdapter GetOrCreateAdapter(DistributedContextPropagator propagator)
+        {
             PropagatorAdapter? adapter = _adapter;
             if (adapter is null || false == ReferenceEquals(adapter.Propagator, propagator))
             {

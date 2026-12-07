@@ -44,18 +44,60 @@ namespace RabbitMQ.Client.Impl
         public static decimal ReadDecimal(ReadOnlySpan<byte> span)
         {
             byte scale = span[0];
-            if (scale > 28)
+            uint unsignedMantissa = NetworkOrderDeserializer.ReadUInt32(span.Slice(1));
+            if (scale > MaxDecimalScale)
             {
-                ThrowInvalidDecimalScale(scale);
+                return RoundToMaxDecimalScale(unsignedMantissa, scale);
             }
 
-            uint unsignedMantissa = NetworkOrderDeserializer.ReadUInt32(span.Slice(1));
             var data = new DecimalData { Flags = ((uint)(scale << 16)) | unsignedMantissa & 0x80000000, Lo = unsignedMantissa & 0x7FFFFFFF };
             return data.Value;
         }
 
-        public static IList? ReadArray(ReadOnlySpan<byte> span, out int bytesRead)
+        private const int MaxDecimalScale = 28;
+
+        // A well-formed field finer than System.Decimal carries must not close the connection. #2188.
+        private static decimal RoundToMaxDecimalScale(uint unsignedMantissa, byte scale)
         {
+            bool negative = (unsignedMantissa & 0x80000000) != 0;
+            long magnitude = unsignedMantissa & 0x7FFFFFFF;
+            int excess = scale - MaxDecimalScale;
+            // A 31-bit magnitude is below 10^10, so a larger excess leaves under half a unit in the last place.
+            if (excess > 10)
+            {
+                return 0m;
+            }
+
+            long divisor = 1;
+            for (int i = 0; i < excess; i++)
+            {
+                divisor *= 10;
+            }
+
+            // Half to even, done on integers so every target framework rounds the same way.
+            long quotient = Math.DivRem(magnitude, divisor, out long remainder);
+            long twice = remainder * 2;
+            if (twice > divisor || (twice == divisor && (quotient & 1) == 1))
+            {
+                quotient++;
+            }
+
+            return quotient == 0 ? 0m : new decimal((int)quotient, 0, 0, negative, MaxDecimalScale);
+        }
+
+        // Matches the Java client's MAX_FIELD_VALUE_NESTING_DEPTH.
+        internal const int MaxFieldValueNestingDepth = 32;
+
+        public static IList? ReadArray(ReadOnlySpan<byte> span, out int bytesRead)
+            => ReadArray(span, 0, out bytesRead);
+
+        private static IList? ReadArray(ReadOnlySpan<byte> span, int depth, out int bytesRead)
+        {
+            if (depth > MaxFieldValueNestingDepth)
+            {
+                ThrowFieldValueNestingTooDeep();
+            }
+
             bytesRead = 4;
             long arrayLength = NetworkOrderDeserializer.ReadUInt32(span);
             if (arrayLength == 0)
@@ -65,7 +107,7 @@ namespace RabbitMQ.Client.Impl
             List<object?> array = new List<object?>();
             while (bytesRead - 4 < arrayLength)
             {
-                array.Add(ReadFieldValue(span.Slice(bytesRead), out int fieldValueBytesRead));
+                array.Add(ReadFieldValue(span.Slice(bytesRead), depth + 1, out int fieldValueBytesRead));
                 bytesRead += fieldValueBytesRead;
             }
 
@@ -73,6 +115,9 @@ namespace RabbitMQ.Client.Impl
         }
 
         public static object? ReadFieldValue(ReadOnlySpan<byte> span, out int bytesRead)
+            => ReadFieldValue(span, 0, out bytesRead);
+
+        private static object? ReadFieldValue(ReadOnlySpan<byte> span, int depth, out int bytesRead)
         {
             switch ((char)span[0])
             {
@@ -89,20 +134,20 @@ namespace RabbitMQ.Client.Impl
                     bytesRead = 1;
                     return null;
                 default:
-                    return ReadFieldValueSlow(span, out bytesRead);
+                    return ReadFieldValueSlow(span, depth, out bytesRead);
             }
 
             // Moved out of outer switch to have a shorter main method (improves performance)
-            static object? ReadFieldValueSlow(ReadOnlySpan<byte> span, out int bytesRead)
+            static object? ReadFieldValueSlow(ReadOnlySpan<byte> span, int depth, out int bytesRead)
             {
                 ReadOnlySpan<byte> slice = span.Slice(1);
                 switch ((char)span[0])
                 {
                     case 'F':
-                        bytesRead = 1 + ReadDictionary(slice, out Dictionary<string, object?>? dictionary);
+                        bytesRead = 1 + ReadDictionary(slice, depth, out Dictionary<string, object?>? dictionary);
                         return dictionary;
                     case 'A':
-                        IList? arrayResult = ReadArray(slice, out int arrayBytesRead);
+                        IList? arrayResult = ReadArray(slice, depth, out int arrayBytesRead);
                         bytesRead = 1 + arrayBytesRead;
                         return arrayResult;
                     case 'l':
@@ -269,7 +314,15 @@ namespace RabbitMQ.Client.Impl
         ///</remarks>
         /// <returns>A <seealso cref="System.Collections.Generic.Dictionary{TKey,TValue}"/>.</returns>
         public static int ReadDictionary(ReadOnlySpan<byte> span, out Dictionary<string, object?>? valueDictionary)
+            => ReadDictionary(span, 0, out valueDictionary);
+
+        private static int ReadDictionary(ReadOnlySpan<byte> span, int depth, out Dictionary<string, object?>? valueDictionary)
         {
+            if (depth > MaxFieldValueNestingDepth)
+            {
+                ThrowFieldValueNestingTooDeep();
+            }
+
             long tableLength = NetworkOrderDeserializer.ReadUInt32(span);
             if (tableLength == 0)
             {
@@ -283,7 +336,7 @@ namespace RabbitMQ.Client.Impl
             while (bytesRead < tableLength)
             {
                 bytesRead += ReadShortstr(span.Slice(bytesRead), out string key);
-                valueDictionary[key] = ReadFieldValue(span.Slice(bytesRead), out int valueBytesRead);
+                valueDictionary[key] = ReadFieldValue(span.Slice(bytesRead), depth + 1, out int valueBytesRead);
                 bytesRead += valueBytesRead;
             }
 
@@ -305,7 +358,7 @@ namespace RabbitMQ.Client.Impl
         private static int ThrowInvalidTableValue(char type)
             => throw new SyntaxErrorException($"Unrecognised type in table: {type}");
 
-        private static void ThrowInvalidDecimalScale(int scale)
-            => throw new SyntaxErrorException($"Unrepresentable AMQP decimal table field: scale={scale}");
+        private static void ThrowFieldValueNestingTooDeep()
+            => throw new SyntaxErrorException($"Field tables and arrays nested more than {MaxFieldValueNestingDepth} levels deep");
     }
 }

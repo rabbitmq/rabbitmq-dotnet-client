@@ -111,7 +111,7 @@ namespace RabbitMQ.Client.Events
         public ushort MethodId { get; }
 
         /// <summary>
-        /// One of the standardised AMQP reason codes. See RabbitMQ.Client.Framing.*.Constants.
+        /// One of the standardized AMQP reason codes. See RabbitMQ.Client.Framing.*.Constants.
         /// </summary>
         public ushort ReplyCode { get; }
 
@@ -126,7 +126,7 @@ namespace RabbitMQ.Client.Events
         public override string ToString()
         {
             return GetMessageCore()
-                + (_exception != null ? $", exception={_exception}" : string.Empty);
+                + (_exception != null ? $", exception={SafeToString(_exception)}" : string.Empty);
         }
 
         /// <summary>
@@ -138,7 +138,32 @@ namespace RabbitMQ.Client.Events
         internal string GetLogMessage()
         {
             return GetMessageCore()
-                + (_exception != null ? $", exception={_exception.Message}" : string.Empty);
+                + (_exception != null ? $", exception={SafeMessage(_exception)}" : string.Empty);
+        }
+
+        // The exception can come from application code, such as a body owner's memory. #2108
+        internal static string SafeMessage(Exception exception)
+        {
+            try
+            {
+                return exception.Message;
+            }
+            catch
+            {
+                return exception.GetType().FullName ?? nameof(Exception);
+            }
+        }
+
+        internal static string SafeToString(Exception exception)
+        {
+            try
+            {
+                return exception.ToString();
+            }
+            catch
+            {
+                return SafeMessage(exception);
+            }
         }
 
         private string GetMessageCore()

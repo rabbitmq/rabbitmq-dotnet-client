@@ -68,6 +68,7 @@ namespace RabbitMQ.Client.Impl
             CancellationToken cancellationToken = default)
             where TProperties : IReadOnlyBasicProperties, IAmqpHeader
         {
+            ThrowIfNullAddress(exchange, routingKey, bodyOwner: null);
             var cmd = new BasicPublishMemory(exchange.Bytes, routingKey.Bytes, mandatory, default);
             return BasicPublishCoreAsync(cmd, basicProperties, body, bodyOwner: null, exchange.Value, routingKey.Value, cancellationToken);
         }
@@ -77,6 +78,7 @@ namespace RabbitMQ.Client.Impl
             CancellationToken cancellationToken = default)
             where TProperties : IReadOnlyBasicProperties, IAmqpHeader
         {
+            ThrowIfNullAddress(exchange, routingKey, bodyOwner);
             var cmd = new BasicPublishMemory(exchange.Bytes, routingKey.Bytes, mandatory, default);
             return BasicPublishCoreAsync(cmd, basicProperties, body, bodyOwner, exchange.Value, routingKey.Value, cancellationToken);
         }
@@ -96,15 +98,22 @@ namespace RabbitMQ.Client.Impl
             CancellationToken cancellationToken = default)
             where TProperties : IReadOnlyBasicProperties, IAmqpHeader
         {
+            ThrowIfNullAddress(exchange, routingKey, bodyOwner);
             ValidateBodyLength(body, bodyOwner);
             var cmd = new BasicPublishMemory(exchange.Bytes, routingKey.Bytes, mandatory, default);
             return BasicPublishCoreAsync(cmd, basicProperties, body, bodyOwner, exchange.Value, routingKey.Value, cancellationToken);
         }
 
+        private static void ThrowIfNullAddress(CachedString exchange, CachedString routingKey, IDisposable? bodyOwner)
+        {
+            BodyOwner.DisposeOwnerAndThrowIfNull(exchange, bodyOwner, nameof(exchange));
+            BodyOwner.DisposeOwnerAndThrowIfNull(routingKey, bodyOwner, nameof(routingKey));
+        }
+
         /// <summary>
         /// A message body must be addressable with an <see cref="int"/>, both because that is the
-        /// limit of a single AMQP content header and because the set of frames used to send it is
-        /// allocated as one contiguous block. Ownership of <paramref name="bodyOwner"/> has already
+        /// limit of a single AMQP content header and because the size of the set of frames used to
+        /// send it is an <see cref="int"/>. Ownership of <paramref name="bodyOwner"/> has already
         /// been transferred by the caller, so it has to be disposed here when the body is rejected.
         /// A stricter total-frame-set-size check in <see cref="Framing.GetTotalFrameSetSize"/> guards further downstream.
         /// This check is kept here as well so an oversize body is rejected synchronously, before a publisher confirmation sequence number is consumed.
@@ -113,7 +122,7 @@ namespace RabbitMQ.Client.Impl
         {
             if (body.Length > int.MaxValue)
             {
-                bodyOwner?.Dispose();
+                BodyOwner.Dispose(bodyOwner);
                 throw new ArgumentOutOfRangeException(nameof(body), body.Length,
                     $"Message body of {body.Length} bytes exceeds the maximum of {int.MaxValue} bytes.");
             }
@@ -269,7 +278,7 @@ namespace RabbitMQ.Client.Impl
             {
                 if (!bodyOwnerTransferred)
                 {
-                    bodyOwner?.Dispose();
+                    BodyOwner.Dispose(bodyOwner);
                 }
             }
         }
@@ -426,7 +435,7 @@ namespace RabbitMQ.Client.Impl
             {
                 if (!bodyOwnerTransferred)
                 {
-                    bodyOwner?.Dispose();
+                    BodyOwner.Dispose(bodyOwner);
                 }
             }
         }

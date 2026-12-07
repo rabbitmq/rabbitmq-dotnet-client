@@ -51,6 +51,13 @@ namespace Test.Unit
 
         public bool ServerAcceptsConsumerCancelOk { get; set; }
 
+        // When set, every method transmit throws this instead of recording the command.
+        public Exception? TransmitException { get; set; }
+
+        // When set, every method transmit is counted and stays pending until ReleaseBlockedTransmits or
+        // its token is cancelled, as a write waiting on a full write queue does.
+        public bool BlockTransmits { get; set; }
+
         // When the channel transmits a key, the session delivers the value back to it.
         public IDictionary<ProtocolCommandId, ProtocolCommandId> Replies { get; } =
             new Dictionary<ProtocolCommandId, ProtocolCommandId>();
@@ -135,10 +142,35 @@ namespace Test.Unit
                 : NotifySessionShutdownAsync(CloseReason);
         }
 
+        private int _blockedTransmits;
+        private readonly TaskCompletionSource<bool> _releaseBlockedTransmits =
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int BlockedTransmits => Volatile.Read(ref _blockedTransmits);
+
+        public Task? LastBlockedTransmit { get; private set; }
+
+        public void ReleaseBlockedTransmits() => _releaseBlockedTransmits.TrySetResult(true);
+
         public ValueTask TransmitAsync<T>(in T cmd, CancellationToken cancellationToken)
             where T : struct, IOutgoingAmqpMethod
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (_options.TransmitException is not null)
+            {
+                throw _options.TransmitException;
+            }
+
+            if (_options.BlockTransmits)
+            {
+                Interlocked.Increment(ref _blockedTransmits);
+                var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                cancellationToken.Register(() => blocked.TrySetCanceled(cancellationToken));
+                _releaseBlockedTransmits.Task.ContinueWith(_ => blocked.TrySetResult(true), TaskScheduler.Default);
+                LastBlockedTransmit = blocked.Task;
+                return new ValueTask(blocked.Task);
+            }
+
             byte[] method = new byte[cmd.GetRequiredBufferSize()];
             int written = cmd.WriteTo(method);
             Array.Resize(ref method, written);
@@ -192,16 +224,19 @@ namespace Test.Unit
         {
             byte[] rented = ArrayPool<byte>.Shared.Rent(method.GetRequiredBufferSize());
             int written = method.WriteTo(rented);
-
-            return GetCommandReceived()(new IncomingCommand
-            {
-                CommandId = method.ProtocolCommandId,
-                Method = new RentedMemory(new ReadOnlyMemory<byte>(rented, 0, written), rented)
-            }, CancellationToken.None);
+            return DeliverEncodedMethodAsync(method.ProtocolCommandId, rented, written);
         }
 
         public Task DeliverBasicCancelAsync(string consumerTag)
             => DeliverMethodAsync(new BasicCancel(consumerTag, Nowait: true));
+
+        // The client has no encoder for connection.secure; its only argument is a longstr.
+        public Task DeliverConnectionSecureAsync(byte[] challenge)
+        {
+            byte[] rented = ArrayPool<byte>.Shared.Rent(4 + challenge.Length);
+            int written = WireFormatting.WriteLongstr(ref rented.GetStart(), challenge);
+            return DeliverEncodedMethodAsync(ProtocolCommandId.ConnectionSecure, rented, written);
+        }
 
         public void Dispose()
         {
@@ -218,6 +253,15 @@ namespace Test.Unit
             }
 
             return options;
+        }
+
+        private Task DeliverEncodedMethodAsync(ProtocolCommandId commandId, byte[] rented, int written)
+        {
+            return GetCommandReceived()(new IncomingCommand
+            {
+                CommandId = commandId,
+                Method = new RentedMemory(new ReadOnlyMemory<byte>(rented, 0, written), rented)
+            }, CancellationToken.None);
         }
 
         private CommandReceivedAction GetCommandReceived()

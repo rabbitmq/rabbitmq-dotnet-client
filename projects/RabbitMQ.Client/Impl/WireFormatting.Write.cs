@@ -60,7 +60,15 @@ namespace RabbitMQ.Client.Impl
         }
 
         public static int GetArrayByteCount(IList? val)
+            => GetArrayByteCount(val, 0);
+
+        private static int GetArrayByteCount(IList? val, int depth)
         {
+            if (depth > MaxFieldValueNestingDepth)
+            {
+                ThrowFieldValueNestingTooDeepToSend();
+            }
+
             if (val is null || val.Count == 0)
             {
                 return 4;
@@ -71,14 +79,14 @@ namespace RabbitMQ.Client.Impl
             {
                 for (int index = 0; index < valList.Count; index++)
                 {
-                    byteCount += GetFieldValueByteCount(valList[index]);
+                    byteCount += GetFieldValueByteCount(valList[index], depth + 1);
                 }
             }
             else
             {
                 for (int index = 0; index < val.Count; index++)
                 {
-                    byteCount += GetFieldValueByteCount(val[index]);
+                    byteCount += GetFieldValueByteCount(val[index], depth + 1);
                 }
             }
 
@@ -105,9 +113,7 @@ namespace RabbitMQ.Client.Impl
             // We need to be careful about the range of word 0, too: we can
             // only take 31 bits worth of it, since the sign bit needs to
             // fit in there too.
-            if (data.Mid != 0 || // mantissa extends into middle word
-                data.Hi != 0 || // mantissa extends into top word
-                data.Lo < 0) // mantissa extends beyond 31 bits
+            if (!FitsAmqpDecimal(in data))
             {
                 return ThrowWireFormattingException(value);
             }
@@ -115,6 +121,12 @@ namespace RabbitMQ.Client.Impl
             destination = (byte)((data.Flags >> 16) & 0xFF);
             WriteLong(ref destination.GetOffset(1), (data.Flags & 0b1000_0000_0000_0000_0000_0000_0000_0000) | (data.Lo & 0b0111_1111_1111_1111_1111_1111_1111_1111));
             return 5;
+        }
+
+        private static bool FitsAmqpDecimal(in DecimalData data)
+        {
+            // AMQP carries a 31-bit magnitude and a sign bit, so the low word's top bit and the other two words must be clear.
+            return data.Mid == 0 && data.Hi == 0 && (data.Lo & 0x8000_0000) == 0;
         }
 
         public static int WriteFieldValue(ref byte destination, object? value)
@@ -196,6 +208,15 @@ namespace RabbitMQ.Client.Impl
                     case IDictionary val:
                         destination = (byte)'F';
                         return 1 + WriteTable(ref fieldValue, val);
+                    case ReadOnlyMemory<byte> val:
+                        destination = (byte)'S';
+                        return 1 + WriteLongstr(ref fieldValue, val.Span);
+                    case Memory<byte> val:
+                        destination = (byte)'S';
+                        return 1 + WriteLongstr(ref fieldValue, val.Span);
+                    case ArraySegment<byte> val:
+                        destination = (byte)'S';
+                        return 1 + WriteLongstr(ref fieldValue, val.AsSpan());
                     case BinaryTableValue val:
                         destination = (byte)'x';
                         return 1 + WriteLongstr(ref fieldValue, val.Bytes);
@@ -210,6 +231,9 @@ namespace RabbitMQ.Client.Impl
         }
 
         public static int GetFieldValueByteCount(object? value)
+            => GetFieldValueByteCount(value, 0);
+
+        private static int GetFieldValueByteCount(object? value, int depth)
         {
             // Order by likelihood of occurrence
             switch (value)
@@ -226,9 +250,9 @@ namespace RabbitMQ.Client.Impl
                 case byte[] val:
                     return 5 + val.Length;
                 case IDictionary<string, object?> val:
-                    return 1 + GetTableByteCount(val);
+                    return 1 + GetTableByteCount(val, depth);
                 case IList val:
-                    return 1 + GetArrayByteCount(val);
+                    return 1 + GetArrayByteCount(val, depth);
                 case AmqpTimestamp _:
                 case double _:
                 case long _:
@@ -242,10 +266,22 @@ namespace RabbitMQ.Client.Impl
                     return 3;
                 case uint _:
                     return 5;
-                case decimal _:
+                case decimal val:
+                    // Rejected here as well, so it fails before a frame buffer is rented. #2179.
+                    if (!FitsAmqpDecimal(new DecimalData { Value = val }))
+                    {
+                        ThrowWireFormattingException(val);
+                    }
+
                     return 6;
                 case IDictionary val:
-                    return 1 + GetTableByteCount(val);
+                    return 1 + GetTableByteCount(val, depth);
+                case ReadOnlyMemory<byte> val:
+                    return 5 + val.Length;
+                case Memory<byte> val:
+                    return 5 + val.Length;
+                case ArraySegment<byte> val:
+                    return 5 + val.Count;
                 case BinaryTableValue val:
                     return 5 + val.Bytes.Length;
                 default:
@@ -453,7 +489,15 @@ namespace RabbitMQ.Client.Impl
         }
 
         public static int GetTableByteCount(IDictionary? val)
+            => GetTableByteCount(val, 0);
+
+        private static int GetTableByteCount(IDictionary? val, int depth)
         {
+            if (depth > MaxFieldValueNestingDepth)
+            {
+                ThrowFieldValueNestingTooDeepToSend();
+            }
+
             if (val is null || val.Count == 0)
             {
                 return 4;
@@ -463,14 +507,22 @@ namespace RabbitMQ.Client.Impl
             foreach (DictionaryEntry entry in val)
             {
                 byteCount += GetByteCount(entry.Key.ToString()) + 1;
-                byteCount += GetFieldValueByteCount(entry.Value);
+                byteCount += GetFieldValueByteCount(entry.Value, depth + 1);
             }
 
             return byteCount;
         }
 
         public static int GetTableByteCount(IDictionary<string, object?>? val)
+            => GetTableByteCount(val, 0);
+
+        private static int GetTableByteCount(IDictionary<string, object?>? val, int depth)
         {
+            if (depth > MaxFieldValueNestingDepth)
+            {
+                ThrowFieldValueNestingTooDeepToSend();
+            }
+
             if (val is null || val.Count == 0)
             {
                 return 4;
@@ -482,7 +534,7 @@ namespace RabbitMQ.Client.Impl
                 foreach (KeyValuePair<string, object?> entry in dict)
                 {
                     byteCount += GetByteCount(entry.Key) + 1;
-                    byteCount += GetFieldValueByteCount(entry.Value);
+                    byteCount += GetFieldValueByteCount(entry.Value, depth + 1);
                 }
             }
             else
@@ -490,7 +542,7 @@ namespace RabbitMQ.Client.Impl
                 foreach (KeyValuePair<string, object?> entry in val)
                 {
                     byteCount += GetByteCount(entry.Key) + 1;
-                    byteCount += GetFieldValueByteCount(entry.Value);
+                    byteCount += GetFieldValueByteCount(entry.Value, depth + 1);
                 }
             }
 
@@ -516,5 +568,8 @@ namespace RabbitMQ.Client.Impl
 
         private static int ThrowInvalidTableValue(object value)
             => throw new WireFormattingException($"Value of type '{value.GetType().Name}' cannot appear as table value", value);
+
+        private static void ThrowFieldValueNestingTooDeepToSend()
+            => throw new WireFormattingException($"Field tables and arrays nested more than {MaxFieldValueNestingDepth} levels deep cannot be sent");
     }
 }

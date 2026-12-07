@@ -460,6 +460,78 @@ namespace Test.Integration
         }
 
         [Fact]
+        public async Task AnExchangeRecoveryHandlerThatRecordsAnExchangeDoesNotAbortRecovery_GH2182()
+        {
+            string failing = GenerateExchangeName() + "-recovery.exception.exchange";
+            string addedByHandler = GenerateExchangeName() + "-added.by.handler";
+            string deletedByHandler = GenerateExchangeName() + "-deleted.by.handler";
+            string replacedByHandler = GenerateExchangeName() + "-replaced.by.handler";
+
+            var succeeded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int recoveryErrors = 0;
+
+            var exceptionHandler = new TopologyRecoveryExceptionHandler
+            {
+                ExchangeRecoveryExceptionCondition = (re, ex) => re.Name == failing,
+                // Adding a record invalidated the live enumeration on every target framework.
+                ExchangeRecoveryExceptionHandlerAsync = async (re, ex, connection) =>
+                {
+                    await using IChannel channel = await connection.CreateChannelAsync();
+                    await channel.ExchangeDeclareAsync(re.Name, "topic", false, false);
+                    await channel.ExchangeDeclareAsync(addedByHandler, "direct", false, false);
+                    await channel.ExchangeDeleteAsync(deletedByHandler);
+                    await channel.ExchangeDeleteAsync(replacedByHandler);
+                    await channel.ExchangeDeclareAsync(replacedByHandler, "topic", false, false);
+                    await channel.CloseAsync();
+                }
+            };
+
+            AutorecoveringConnection conn = await CreateAutorecoveringConnectionWithTopologyRecoveryExceptionHandlerAsync(exceptionHandler);
+            conn.RecoverySucceededAsync += (source, ea) =>
+            {
+                succeeded.TrySetResult(true);
+                return Task.CompletedTask;
+            };
+            conn.ConnectionRecoveryErrorAsync += (source, ea) =>
+            {
+                Interlocked.Increment(ref recoveryErrors);
+                return Task.CompletedTask;
+            };
+
+            IChannel ch = await conn.CreateChannelAsync();
+            await ch.ExchangeDeclareAsync(failing, "direct", false, false);
+            await ch.ExchangeDeclareAsync(deletedByHandler, "direct", false, false);
+            await ch.ExchangeDeclareAsync(replacedByHandler, "direct", false, false);
+            await _channel.ExchangeDeleteAsync(failing);
+            await _channel.ExchangeDeclareAsync(failing, "topic", false, false);
+
+            try
+            {
+                await CloseAndWaitForRecoveryAsync(conn);
+                await WaitAsync(succeeded, "recovery succeeded");
+
+                Assert.Equal(0, Volatile.Read(ref recoveryErrors));
+                await AssertExchangeRecoveryAsync(_channel, addedByHandler);
+                // Recovery declares the replaced record; the stale direct one would have failed against topic.
+                await _channel.ExchangeDeclareAsync(replacedByHandler, "topic", false, false);
+                // Recovery must skip an entry the handler removed rather than declare it again.
+                await using IChannel probe = await _conn.CreateChannelAsync();
+                await Assert.ThrowsAsync<OperationInterruptedException>(() => probe.ExchangeDeclarePassiveAsync(deletedByHandler));
+            }
+            finally
+            {
+                await _channel.ExchangeDeleteAsync(failing);
+                await _channel.ExchangeDeleteAsync(addedByHandler);
+                await _channel.ExchangeDeleteAsync(deletedByHandler);
+                await _channel.ExchangeDeleteAsync(replacedByHandler);
+                await ch.CloseAsync();
+                await conn.CloseAsync();
+                await ch.DisposeAsync();
+                await conn.DisposeAsync();
+            }
+        }
+
+        [Fact]
         public async Task TestTopologyRecoveryBindingExceptionHandler()
         {
             string exchange = GenerateExchangeName();
@@ -584,12 +656,9 @@ namespace Test.Integration
 
                 Assert.True(recoveredConsumerReceivedTcs.Wait(TimeSpan.FromSeconds(5)));
 
-                await ch.BasicConsumeAsync(queueWithExceptionConsumer, true, "exception.consumer", consumerToRecover);
-                Assert.Fail("Expected an exception");
-            }
-            catch (OperationInterruptedException e)
-            {
-                AssertShutdownError(e.ShutdownReason, 530); // NOT_ALLOWED - not allowed to reuse consumer tag
+                await AssertNoConnectionShutdownAsync(conn, ch, () =>
+                    Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        ch.BasicConsumeAsync(queueWithExceptionConsumer, true, "exception.consumer", consumerToRecover)));
             }
             finally
             {
@@ -597,6 +666,64 @@ namespace Test.Integration
                 await conn.CloseAsync();
                 await ch.DisposeAsync();
                 await conn.DisposeAsync();
+            }
+        }
+
+        [Fact]
+        public async Task TestConnectionRecoveryErrorIsRaisedWhenTopologyRecoveryFails_GH2014()
+        {
+            string queueName = GenerateQueueName();
+            var conflictingArguments = new Dictionary<string, object>
+            {
+                { Headers.XMaxPriority, 20 }
+            };
+
+            Exception recoveryError = null;
+            var errorTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var recoveredTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            AutorecoveringConnection conn = await CreateAutorecoveringConnectionAsync();
+            conn.ConnectionRecoveryErrorAsync += (source, ea) =>
+            {
+                // A transient reconnect failure raises this too; wait for the topology one.
+                if (ea.Exception is TopologyRecoveryException)
+                {
+                    Interlocked.CompareExchange(ref recoveryError, ea.Exception, null);
+                    errorTcs.TrySetResult(true);
+                }
+                return Task.CompletedTask;
+            };
+            conn.RecoverySucceededAsync += (source, ea) =>
+            {
+                recoveredTcs.TrySetResult(true);
+                return Task.CompletedTask;
+            };
+
+            IChannel ch = await conn.CreateChannelAsync(_createChannelOptions);
+            try
+            {
+                await ch.QueueDeclareAsync(queueName, true, false, false);
+
+                // Recovery's re-declare now fails with 406, which fails the attempt and retries it.
+                await _channel.QueueDeleteAsync(queueName);
+                await _channel.QueueDeclareAsync(queueName, true, false, false,
+                    noWait: false, arguments: conflictingArguments);
+
+                await CloseConnectionAsync(conn);
+
+                await WaitAsync(errorTcs, "ConnectionRecoveryErrorAsync for the failed queue recovery");
+                Assert.Contains(queueName, recoveryError.Message);
+
+                await _channel.QueueDeleteAsync(queueName);
+                await WaitAsync(recoveredTcs, "recovery succeeded after the conflict was removed");
+            }
+            finally
+            {
+                // Stop recovery first, or an attempt in flight can re-create the queue after the delete.
+                await conn.CloseAsync();
+                await ch.DisposeAsync();
+                await conn.DisposeAsync();
+                await _channel.QueueDeleteAsync(queueName);
             }
         }
     }

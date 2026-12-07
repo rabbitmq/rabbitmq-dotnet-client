@@ -44,6 +44,18 @@ namespace RabbitMQ.Client
         // it, because what is waited on here is user callbacks. Best effort: expiry is not an error.
         internal static readonly TimeSpan ConsumerDispatcherDrainTimeout = TimeSpan.FromSeconds(2);
 
+        // A socket timeout's limit, and .NET Framework's CancellationTokenSource limit, used on every
+        // target so the ceiling does not depend on the build.
+        internal static readonly TimeSpan MaxCancellationTokenSourceDelay =
+            TimeSpan.FromMilliseconds(int.MaxValue);
+
+        // Clamped where the value is used rather than in the setters, so a property still returns
+        // what was assigned. Upper bound only. #2029.
+        internal static TimeSpan ClampToCancellationTokenSourceDelay(TimeSpan timeout)
+        {
+            return timeout > MaxCancellationTokenSourceDelay ? MaxCancellationTokenSourceDelay : timeout;
+        }
+
         /// <summary>
         /// The shortest graceful close budget that can actually complete a close.
         /// </summary>
@@ -77,9 +89,9 @@ namespace RabbitMQ.Client
         /// </summary>
         /// <remarks>
         /// An abort is best-effort teardown that never throws, so its value to a caller is that it
-        /// returns promptly. Honouring an arbitrarily large abort timeout defeats that: it turns
+        /// returns promptly. Honoring an arbitrarily large abort timeout defeats that: it turns
         /// "tear this down and move on" into a wait that can outlast the process. The caller's value
-        /// is still honoured between <see cref="DefaultConnectionAbortTimeout"/> and this ceiling, so
+        /// is still honored between <see cref="DefaultConnectionAbortTimeout"/> and this ceiling, so
         /// asking for longer is not an error, just capped.
         /// </remarks>
         internal static readonly TimeSpan MaxConnectionAbortTimeout = TimeSpan.FromSeconds(10);

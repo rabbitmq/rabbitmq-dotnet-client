@@ -1,5 +1,7 @@
 ﻿# Migrating to RabbitMQ .NET Client 7.x
 
+`6.x` is end of life and receives no further releases, including security fixes.
+
 This document makes note of major changes in the API of this library for
 version 7. In addition to this document, please refer to the comprehensive
 integration test suites
@@ -47,14 +49,14 @@ byte[] myMessageBody = eventArgs.Body.ToArray();
 
 ## OpenTelemetry tracing configuration
 
-Tracing configuration now belongs to the connection that performs the traced operations, rather than to process-wide statics on `RabbitMQActivitySource`. Set it on the factory:
+Tracing configuration can now be set on a factory for the connections it creates, rather than only through process-wide statics on `RabbitMQActivitySource`. A member left `null` falls back to the process-wide default:
 
 ```csharp
 var factory = new ConnectionFactory();
 factory.TracingOptions = new ConnectionTracingOptions
 {
     UseRoutingKeyAsOperationName = false,
-    // Propagation: null inherits DistributedContextPropagator.Current.
+    // Propagation: null uses the process-wide propagation.
     Propagator = new OpenTelemetryPropagator(), // from RabbitMQ.Client.OpenTelemetry
 };
 ```
@@ -71,7 +73,7 @@ RabbitMQActivitySource.ContextInjector = (activity, headers) => { /* ... */ };
 factory.TracingOptions = new ConnectionTracingOptions { Propagator = myPropagator };
 ```
 
-To customise OpenTelemetry propagation rather than replace it, decorate the supplied bridge instead of writing a propagator from scratch:
+To customize OpenTelemetry propagation rather than replace it, decorate the supplied bridge instead of writing a propagator from scratch:
 
 ```csharp
 factory.UseOpenTelemetryTracing(options =>
@@ -80,7 +82,7 @@ factory.UseOpenTelemetryTracing(options =>
 
 Why a propagator and not delegates: a library propagates through `DistributedContextPropagator`, and bridging OpenTelemetry's own `TextMapPropagator` is an application-root concern. That is what keeps `RabbitMQ.Client` free of an OpenTelemetry dependency, with the bridge living in `RabbitMQ.Client.OpenTelemetry`.
 
-Note one behaviour change that comes from a dependency rather than from this client. `RabbitMQ.Client.OpenTelemetry` requires `System.Diagnostics.DiagnosticSource` 10.x, whose default propagator is the W3C one; the core client alone resolves 9.x, whose default is the legacy propagator. Baggage is therefore emitted in the `baggage` header when the OpenTelemetry package is installed and in the non-standard `Correlation-Context` header when it is not. If you rely on the header name, set `DistributedContextPropagator.Current` explicitly at your application root.
+Note one behavior change that comes from a dependency rather than from this client. `RabbitMQ.Client.OpenTelemetry` requires `System.Diagnostics.DiagnosticSource` 10.x, whose default propagator is the W3C one; the core client alone resolves 9.x, whose default is the legacy propagator. Baggage is therefore emitted in the `baggage` header when the OpenTelemetry package is installed and in the non-standard `Correlation-Context` header when it is not. If you rely on the header name, set `DistributedContextPropagator.Current` explicitly at your application root.
 
 ## Timed-out protocol operations
 
@@ -108,4 +110,4 @@ Do not compare against the token carried by the exception. It is internal in bot
 
 A close on an open channel or connection is a further exception: those deliberately ignore the caller's token so that a close already under way is not truncated, so there a cancelled token of yours does not even tell you the request was never sent. Whether a timeout should be positively identifiable rather than inferred this way is tracked in [#2019](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2019).
 
-Some paths do not surface a timeout as cancellation at all. `CreateConnectionAsync` wraps it in `BrokerUnreachableException`; an abort swallows it, so `AbortAsync` can return successfully after waiting out the timeout; and topology recovery wraps it in a `TopologyRecoveryException` that is logged and fails the recovery attempt rather than reaching an event handler, since `ConnectionRecoveryErrorAsync` covers reconnection and not the topology phase. Waiting for a publisher confirmation is not bounded by `ContinuationTimeout` at all, so it is governed only by whatever token you pass.
+Some paths do not surface a timeout as cancellation at all. `CreateConnectionAsync` wraps it in `BrokerUnreachableException`; an abort swallows it, so `AbortAsync` can return successfully after waiting out the timeout; and topology recovery wraps it in a `TopologyRecoveryException` that is logged and fails the recovery attempt. Waiting for a publisher confirmation is not bounded by `ContinuationTimeout` at all, so it is governed only by whatever token you pass.

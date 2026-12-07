@@ -37,6 +37,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.Impl
@@ -45,6 +46,9 @@ namespace RabbitMQ.Client.Impl
     {
         private readonly AmqpTcpEndpoint _amqpTcpEndpoint;
         private readonly ITcpClient _socket;
+        // Captured once: the write loop can close the socket while tracing and shutdown handlers read them. #2108
+        private readonly EndPoint? _localEndPoint;
+        private readonly EndPoint? _remoteEndPoint;
         private readonly Stream _stream;
 
         private readonly ChannelWriter<OutgoingFrame> _channelWriter;
@@ -52,8 +56,10 @@ namespace RabbitMQ.Client.Impl
         private readonly SemaphoreSlim _closingSemaphore = new SemaphoreSlim(1, 1);
 
         private readonly PipeWriter _pipeWriter;
+        private readonly Func<ValueTask> _flushPipeAsync;
         private readonly PipeReader _pipeReader;
         private Task? _writerTask;
+        private volatile Exception? _writeLoopException;
 
         // volatile for the unsynchronized fast-path reads at the top of
         // CloseAsync and WriteAsync. The read inside CloseAsync's critical
@@ -66,6 +72,15 @@ namespace RabbitMQ.Client.Impl
         {
             _amqpTcpEndpoint = amqpTcpEndpoint;
             _socket = socket;
+            try
+            {
+                _localEndPoint = socket.Client?.LocalEndPoint;
+                _remoteEndPoint = socket.Client?.RemoteEndPoint;
+            }
+            catch (Exception e) when (e is SocketException or ObjectDisposedException)
+            {
+                // Reset since it connected; the properties read the socket instead, as they always did.
+            }
             _stream = stream;
 
             var channel = System.Threading.Channels.Channel.CreateBounded<OutgoingFrame>(
@@ -80,6 +95,7 @@ namespace RabbitMQ.Client.Impl
             _channelReader = channel.Reader;
 
             _pipeWriter = PipeWriter.Create(stream);
+            _flushPipeAsync = FlushPipeAsync;
             _pipeReader = PipeReader.Create(stream);
         }
 
@@ -90,7 +106,7 @@ namespace RabbitMQ.Client.Impl
 
         public EndPoint LocalEndPoint
         {
-            get { return _socket.Client.LocalEndPoint!; }
+            get { return _localEndPoint ?? _socket.Client.LocalEndPoint!; }
         }
 
         public int LocalPort
@@ -100,7 +116,7 @@ namespace RabbitMQ.Client.Impl
 
         public EndPoint RemoteEndPoint
         {
-            get { return _socket.Client.RemoteEndPoint!; }
+            get { return _remoteEndPoint ?? _socket.Client.RemoteEndPoint!; }
         }
 
         public int RemotePort
@@ -116,6 +132,8 @@ namespace RabbitMQ.Client.Impl
                 {
                     if (value != default)
                     {
+                        // Both take int milliseconds, which a larger value overflows. #2029.
+                        value = InternalConstants.ClampToCancellationTokenSourceDelay(value);
                         _socket.ReceiveTimeout = value;
                         _stream.ReadTimeout = (int)value.TotalMilliseconds;
                     }
@@ -133,6 +151,8 @@ namespace RabbitMQ.Client.Impl
             {
                 if (value != default)
                 {
+                    // See ReadTimeout.
+                    value = InternalConstants.ClampToCancellationTokenSourceDelay(value);
                     _socket.Client.SendTimeout = (int)value.TotalMilliseconds;
                     _stream.WriteTimeout = (int)value.TotalMilliseconds;
                 }
@@ -154,25 +174,56 @@ namespace RabbitMQ.Client.Impl
         {
             ITcpClient socket = await SocketFactory.OpenAsync(amqpTcpEndpoint, socketFactory, connectionTimeout, cancellationToken)
                 .ConfigureAwait(false);
-            Stream stream = socket.GetStream();
-
-            if (amqpTcpEndpoint.Ssl.Enabled)
+            try
             {
-                try
-                {
-                    stream = await SslHelper.TcpUpgradeAsync(stream, amqpTcpEndpoint.Ssl, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch
-                {
-                    socket.Close();
-                    throw;
-                }
-            }
+                Stream stream = socket.GetStream();
 
-            SocketFrameHandler socketFrameHandler = new(amqpTcpEndpoint, socket, stream);
-            socketFrameHandler._writerTask = Task.Run(socketFrameHandler.WriteLoopAsync, cancellationToken);
-            return socketFrameHandler;
+                if (amqpTcpEndpoint.Ssl.Enabled)
+                {
+                    // The TLS handshake shares the connect timeout, or a host that accepts TCP and never
+                    // answers hangs the attempt and recovery with it. Closing the socket is what ends it on
+                    // netstandard2.0, whose handshake takes no token. #1871.
+                    using var timeoutTokenSource = new CancellationTokenSource(
+                        InternalConstants.ClampToCancellationTokenSourceDelay(connectionTimeout));
+                    using var linkedTokenSource = CancellationTokenSource.CreateLinkedTokenSource(
+                        timeoutTokenSource.Token, cancellationToken);
+                    using CancellationTokenRegistration closeOnCancel = linkedTokenSource.Token.Register(
+                        static state => CloseIgnoringErrors((ITcpClient)state!), socket);
+                    try
+                    {
+                        stream = await SslHelper.TcpUpgradeAsync(stream, amqpTcpEndpoint.Ssl, linkedTokenSource.Token)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception e) when (timeoutTokenSource.IsCancellationRequested && false == cancellationToken.IsCancellationRequested)
+                    {
+                        string msg = $"TLS handshake with {amqpTcpEndpoint} timed out";
+                        throw new ConnectFailureException(msg, new TimeoutException(msg, e));
+                    }
+                }
+
+                SocketFrameHandler socketFrameHandler = new(amqpTcpEndpoint, socket, stream);
+                socketFrameHandler._writerTask = Task.Run(socketFrameHandler.WriteLoopAsync, cancellationToken);
+                return socketFrameHandler;
+            }
+            catch
+            {
+                // Nothing owns the socket until the constructor returns. #2176.
+                CloseIgnoringErrors(socket);
+                throw;
+            }
+        }
+
+        // A close that throws must not replace the failure that led to it.
+        private static void CloseIgnoringErrors(ITcpClient socket)
+        {
+            try
+            {
+                socket.Close();
+            }
+            catch
+            {
+                // ignore
+            }
         }
 
         public async ValueTask CloseAsync(CancellationToken cancellationToken)
@@ -202,37 +253,39 @@ namespace RabbitMQ.Client.Impl
                     return;
                 }
 
+                // Not Complete(): the write loop may already have completed the writer with its exception. #1930
+                _channelWriter.TryComplete();
                 try
                 {
-                    // TryComplete rather than Complete: WriteLoopAsync may have
-                    // already completed the writer with an exception (see
-                    // issue #1930). Complete() would throw InvalidOperationException
-                    // in that race, the outer catch would swallow it, and
-                    // `await _writerTask` below would be skipped, leaving the
-                    // write-loop exception unobserved.
-                    _channelWriter.TryComplete();
                     if (_writerTask != null)
                     {
                         await _writerTask.ConfigureAwait(false);
                     }
-                    await _pipeWriter.CompleteAsync()
-                        .ConfigureAwait(false);
-                    await _pipeReader.CompleteAsync()
-                        .ConfigureAwait(false);
                 }
                 catch
                 {
-                    // ignore, we are closing anyway
+                    // A failed writer still leaves both pipes to complete. #2108.
                 }
 
                 try
                 {
-                    _socket.Close();
+                    await _pipeWriter.CompleteAsync().ConfigureAwait(false);
                 }
                 catch
                 {
-                    // ignore, we are closing anyway
+                    // The socket may already be closed, so a final flush can fail.
                 }
+
+                try
+                {
+                    await _pipeReader.CompleteAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Reader disposal must not skip closing the socket.
+                }
+
+                CloseSocket();
 
 #if NET
                 _flushTimeoutCts?.Dispose();
@@ -261,6 +314,8 @@ namespace RabbitMQ.Client.Impl
                 _closingSemaphore.Release();
             }
         }
+
+        public Exception? WriteLoopException => _writeLoopException;
 
         public void CloseSocket()
         {
@@ -346,7 +401,8 @@ namespace RabbitMQ.Client.Impl
                     {
                         try
                         {
-                            frames.WriteTo(_pipeWriter);
+                            await frames.WriteToAsync(_pipeWriter, _flushPipeAsync)
+                                .ConfigureAwait(false);
                             await FlushPipeAsync()
                                 .ConfigureAwait(false);
                             RabbitMqClientEventSource.Log.CommandSent(frames.Size);
@@ -363,18 +419,13 @@ namespace RabbitMQ.Client.Impl
             }
             catch (Exception ex)
             {
-                ESLog.Error("Background socket write loop has crashed", ex);
-
-                // Fail both already-blocked and subsequent WriteAsync callers
-                // with ChannelClosedException(innerException: ex). Without
-                // this, producers block indefinitely on a full channel whose
-                // reader has died, and any holder of a publisher-confirm
-                // semaphore (Channel.BasicPublish.cs) blocks the shutdown
-                // handler in turn. See issue #1930.
-                //
-                // TryComplete rather than Complete: CloseAsync may have raced
-                // us and already completed the channel.
+                // Release blocked publishers before receive-side shutdown needs their locks. Not Complete():
+                // CloseAsync may have completed the writer first. #1930.
+                _writeLoopException = ex;
                 _channelWriter.TryComplete(ex);
+                // A failed serialization can leave a partial frame in the pipe. #2108.
+                CloseSocket();
+                ESLog.Error("Background socket write loop has crashed", ex);
                 throw;
             }
             finally

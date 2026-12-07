@@ -27,7 +27,11 @@ dedicated cleanup pass, and such a pass states which pull requests it covers.
   exposes it or cannot ship safely without it. Other findings and known gaps get an
   issue and a one-line link.
 - Release notes: short and user-facing. Keep changed limits, compatibility impact,
-  and required user action; drop measurements and internals.
+  and required user action; drop measurements and internals and link the
+  `docs/internal/` page instead. A change users will notice adds its note to
+  `docs/release-notes/<version>.md` in the same commit and carries the `release-notes`
+  label. Nothing enforces the pairing; `RELEASE.md` carries the reconciliation step
+  that stands in for a check (#2030).
 - Commit message: a subject and a few lines on why, not a copy of the description.
 - Review replies: answer the point without headings, link the fixing commit or say
   why no change is needed, and do not repeat the AI disclosure.
@@ -102,6 +106,11 @@ private long _continuationTimeoutTicks;
 - Describe current behavior. Keep history only where it explains an invariant that
   still holds or guards against a likely regression, which on a `docs/internal/` page
   is the rejected-design record above.
+- American spelling in comments, XML docs and Markdown: behavior, honor, favor,
+  customize, labeled, synchronized. Identifiers, runtime strings, `CHANGELOG.md`,
+  `HISTORY.md` and `projects/specs/` keep whatever they have. `cancelled` is the
+  prevailing prose spelling and stays; use one `l` only when naming a BCL member such
+  as `OperationCanceledException` (#2028).
 
 ### Text from outside the repository
 
@@ -125,7 +134,8 @@ changing that area.
 - `docs/internal/recovery-event-handler-invocation.md` - why user callbacks never run
   while `_recordedEntitiesSemaphore` is held (#2038).
 - `docs/internal/channel-state-across-recovery.md` - what recovery transplants onto the
-  new inner channel and what it silently drops, including `CurrentQueue` (#2031).
+  new inner channel and what it silently drops, including `CurrentQueue` (#2031), and
+  why a consumer tag already in use is rejected before it reaches the broker (#2080).
 
 ## Codebase map
 
@@ -156,6 +166,10 @@ Paths are under `projects/RabbitMQ.Client/` unless noted.
 - A delivered body (`ReadOnlyMemory<byte>`) is pooled and valid only inside the
   consumer callback.
 - A channel runs one RPC at a time.
+- `new CreateChannelOptions(...)` does not inherit `ConsumerDispatchConcurrency` from the
+  factory when the argument is omitted: the constructor's own default is 1, and only
+  passing `null` inherits. The same shape disables the publisher-confirmation rate
+  limiter (#2027, #2054).
 - `dotnet format RabbitMQDotNetClient.sln --verify-no-changes` is a CI gate on both
   platforms. No build runs it, so a clean local build can still fail CI.
 - Public API changes to `RabbitMQ.Client` go in `PublicAPI/PublicAPI.Unshipped.*.txt`

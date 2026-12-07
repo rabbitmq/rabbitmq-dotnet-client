@@ -82,7 +82,7 @@ namespace RabbitMQ.Client.Impl
 
             _sessionManager = new SessionManager(this, 0, config.MaxInboundMessageBodySize);
             _session0 = new MainSession(this, config.MaxInboundMessageBodySize);
-            _channel0 = new Channel(_session0, new CreateChannelOptions(config));
+            _channel0 = new Channel(_session0, CreateChannelOptions.ForConnection(null, config));
 
             ClientProperties = new Dictionary<string, object?>(_config.ClientProperties)
             {
@@ -109,13 +109,6 @@ namespace RabbitMQ.Client.Impl
         public uint FrameMax { get; private set; }
 
         public bool IsOpen => CloseReason is null;
-
-        /// <summary>
-        /// The tracing configuration captured for this connection when it was created. Channels read
-        /// it so their publish, get, and deliver spans reflect this connection's configuration rather
-        /// than the process-wide statics. See issue #1981.
-        /// </summary>
-        internal ConnectionTracingOptions? TracingOptions => _config.TracingOptions;
 
         public int LocalPort => _frameHandler.LocalPort;
         public int RemotePort => _frameHandler.RemotePort;
@@ -291,7 +284,7 @@ namespace RabbitMQ.Client.Impl
                  * ContinuationTimeout awaiting a channel.close-ok that can never arrive.
                  *
                  * We also intentionally do NOT pass cancellationToken to Task.Run: an
-                 * already-canceled token would produce a task that transitions straight
+                 * already-cancelled token would produce a task that transitions straight
                  * to Canceled without ever running MainLoop. MainLoop observes
                  * cancellation via _mainLoopCts instead.
                  */
@@ -328,7 +321,7 @@ namespace RabbitMQ.Client.Impl
         {
             EnsureIsOpen();
 
-            createChannelOptions = CreateChannelOptions.CreateOrUpdate(createChannelOptions, _config);
+            createChannelOptions = CreateChannelOptions.ForConnection(createChannelOptions, _config);
             ISession session = CreateSession();
             return Channel.CreateAndOpenAsync(createChannelOptions, session, cancellationToken);
         }
@@ -539,7 +532,7 @@ namespace RabbitMQ.Client.Impl
         /// </summary>
         /// <remarks>
         /// <para>
-        /// A graceful close honours what the caller asked for. That is the point of #1973: the 30
+        /// A graceful close honors what the caller asked for. That is the point of #1973: the 30
         /// second floor this used to apply was not policy, it arrived as incidental scaffolding in
         /// PR #1809 while fixing an unrelated <see cref="ObjectDisposedException"/>, and it made
         /// <see cref="Timeout.InfiniteTimeSpan"/> - documented as the way to wait without a bound -
@@ -548,7 +541,7 @@ namespace RabbitMQ.Client.Impl
         /// </para>
         /// <para>
         /// A timeout larger than <see cref="CancellationTokenSource"/> can express is clamped to
-        /// <see cref="s_maxCancellationTokenSourceDelay"/>. Passing it through instead would throw
+        /// <see cref="InternalConstants.MaxCancellationTokenSourceDelay"/>. Passing it through instead would throw
         /// <see cref="ArgumentOutOfRangeException"/> from the <see cref="CancellationTokenSource"/>
         /// constructor before the close reason is set, leaving the connection fully open with no
         /// shutdown attempted. It is deliberately clamped rather than promoted to
@@ -608,9 +601,9 @@ namespace RabbitMQ.Client.Impl
                 return timeout;
             }
 
-            if (timeout > s_maxCancellationTokenSourceDelay)
+            if (timeout > InternalConstants.MaxCancellationTokenSourceDelay)
             {
-                return s_maxCancellationTokenSourceDelay;
+                return InternalConstants.MaxCancellationTokenSourceDelay;
             }
 
             if (timeout < InternalConstants.MinConnectionCloseTimeout)
@@ -620,22 +613,6 @@ namespace RabbitMQ.Client.Impl
 
             return timeout;
         }
-
-        /// <summary>
-        /// The largest delay a <see cref="CancellationTokenSource"/> accepts on any runtime this
-        /// build can load on. A graceful timeout above it is clamped to it; nothing is compared
-        /// against it on the abort path, which has its own much smaller ceiling.
-        /// </summary>
-        /// <remarks>
-        /// The lower of the two runtime limits is used unconditionally rather than selected by target
-        /// framework. .NET Framework rejects any delay above <see cref="int.MaxValue"/> milliseconds
-        /// (roughly 24.86 days); modern .NET accepts up to <c>uint.MaxValue - 1</c> (roughly 49.7
-        /// days). Using the lower limit everywhere costs a caller asking for 30 days a bound of
-        /// roughly 24.86 days instead, which is indistinguishable in practice, and buys a value that
-        /// does not depend on which build the application happened to resolve.
-        /// </remarks>
-        internal static readonly TimeSpan s_maxCancellationTokenSourceDelay =
-            TimeSpan.FromMilliseconds(int.MaxValue);
 
         internal async Task ClosedViaPeerAsync(ShutdownEventArgs reason)
         {
