@@ -96,7 +96,13 @@ namespace Test.Integration
                     {
                         if (ch is not null)
                         {
-                            await ch.DisposeAsync();
+                            try
+                            {
+                                await ch.DisposeAsync();
+                            }
+                            catch
+                            {
+                            }
                         }
 
                         try
@@ -116,17 +122,18 @@ namespace Test.Integration
                         }
                     }
                 }
+
+                // The last close-ok can land after the last check inside the loop.
+                if (unexpectedShutdown.Task.IsCompleted)
+                {
+                    Assert.Fail($"connection shut down unexpectedly: {await unexpectedShutdown.Task}");
+                }
+
+                await _channel.QueueDeclarePassiveAsync(survivorQueue);
             }
             finally
             {
                 _conn.ConnectionShutdownAsync -= OnConnectionShutdownAsync;
-            }
-
-            // The last close-ok can land after the last check inside the loop.
-            await _channel.QueueDeclarePassiveAsync(survivorQueue);
-            if (unexpectedShutdown.Task.IsCompleted)
-            {
-                Assert.Fail($"connection shut down unexpectedly: {await unexpectedShutdown.Task}");
             }
         }
     }

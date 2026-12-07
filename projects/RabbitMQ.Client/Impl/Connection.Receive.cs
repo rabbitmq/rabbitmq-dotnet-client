@@ -209,7 +209,9 @@ namespace RabbitMQ.Client.Impl
                     // connection. Handle the frame. (Of course, the
                     // Session itself may be quiescing this particular
                     // channel, but that's none of our concern.)
-                    // A frame can follow DisposeAsync removing the session, usually the broker's close-ok. #2206.
+                    //
+                    // A frame can arrive after the session is removed, usually the close-ok answering a client close
+                    // that crossed a broker close. It is treated as for a closed channel. #2206.
                     if (_sessionManager.TryLookup(frame.Channel, out ISession? session))
                     {
                         await session.HandleFrameAsync(frame, cancellationToken)
@@ -226,7 +228,6 @@ namespace RabbitMQ.Client.Impl
             frame.TryReturnPayload();
         }
 
-        // Treated as a closed channel: a late channel.close still gets its close-ok, anything else is dropped.
         private async Task HandleFrameForMissingSessionAsync(InboundFrame frame, CancellationToken cancellationToken)
         {
             if (frame.Type == FrameType.FrameMethod
