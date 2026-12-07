@@ -43,13 +43,10 @@ namespace Test.Integration
         {
         }
 
-        /*
-         * Issue #2206: a refused noWait method can deliver channel.close after
-         * DisposeAsync has removed the session. That must not take down the
-         * connection. One attempt can lose the race the safe way, so repeat.
-         */
+        // The broker refuses the noWait delete with channel.close, then answers the dispose's own close
+        // with a close-ok that arrives after the session is gone. One attempt can miss the window, so repeat.
         [Fact]
-        public async Task LateChannelCloseAfterDisposeKeepsConnectionOpen_GH2206()
+        public async Task AFrameAfterDisposeKeepsTheConnectionOpen_GH2206()
         {
             string survivorQueue = GenerateQueueName();
             await _channel.QueueDeclareAsync(survivorQueue, false, true, false);
@@ -74,10 +71,11 @@ namespace Test.Integration
                 {
                     string exchange = GenerateExchangeName();
                     string queue = GenerateQueueName();
+                    IChannel ch = null;
 
                     try
                     {
-                        IChannel ch = await _conn.CreateChannelAsync();
+                        ch = await _conn.CreateChannelAsync();
                         await ch.ExchangeDeclareAsync(exchange, ExchangeType.Fanout, false, false);
                         await ch.QueueDeclareAsync(queue, false, true, false);
                         await ch.QueueBindAsync(queue, exchange, string.Empty);
@@ -96,6 +94,11 @@ namespace Test.Integration
                     }
                     finally
                     {
+                        if (ch is not null)
+                        {
+                            await ch.DisposeAsync();
+                        }
+
                         try
                         {
                             await _channel.ExchangeDeleteAsync(exchange);
@@ -117,6 +120,13 @@ namespace Test.Integration
             finally
             {
                 _conn.ConnectionShutdownAsync -= OnConnectionShutdownAsync;
+            }
+
+            // The last close-ok can land after the last check inside the loop.
+            await _channel.QueueDeclarePassiveAsync(survivorQueue);
+            if (unexpectedShutdown.Task.IsCompleted)
+            {
+                Assert.Fail($"connection shut down unexpectedly: {await unexpectedShutdown.Task}");
             }
         }
     }

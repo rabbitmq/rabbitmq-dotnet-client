@@ -97,20 +97,6 @@ namespace RabbitMQ.Client.Impl
             return Task.CompletedTask;
         }
 
-        public ISession Lookup(int number)
-        {
-            lock (_sessionMap)
-            {
-                return _sessionMap[number];
-            }
-        }
-
-        /*
-         * A frame can arrive for a channel after DisposeAsync has removed its session
-         * (for example a late channel.close after a refused noWait method). The receive
-         * loop uses TryLookup so that case is handled without throwing; see
-         * Connection.ProcessFrameAsync and issue #2206.
-         */
         public bool TryLookup(int number, [NotNullWhen(true)] out ISession? session)
         {
             lock (_sessionMap)
