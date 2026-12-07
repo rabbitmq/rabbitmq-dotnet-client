@@ -36,7 +36,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                                 work.DeliveryTag, work.BasicProperties!, work.Body.Size,
                                                 RabbitMQActivitySource.ResolveTracingOptions(_channel.TracingOptions))
                                             : null;
-                                        using (activity)
+                                        try
                                         {
                                             /*
                                              * Record a throwing consumer callback on the deliver span
@@ -71,6 +71,10 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                                 }
                                                 throw;
                                             }
+                                        }
+                                        finally
+                                        {
+                                            RabbitMQActivitySource.SafeDispose(activity);
                                         }
                                         break;
                                     case WorkType.Cancel:

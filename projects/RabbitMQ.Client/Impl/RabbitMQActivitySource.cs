@@ -427,27 +427,84 @@ namespace RabbitMQ.Client
             }
         }
 
+        // Sample and ActivityStarted are application code; .NET does not catch them. A throw
+        // must not drop a delivery or lose a fetched message. #2198.
         private static Activity? StartRabbitMQActivity(this ActivitySource source, string name, ActivityKind kind,
             ActivityContext parentContext = default, IEnumerable<KeyValuePair<string, object?>>? tags = null)
         {
-            return source.CreateActivity(name, kind, parentContext, idFormat: ActivityIdFormat.W3C,
-                tags: tags ?? CreationTags)?.Start();
+            Activity? previous = Activity.Current;
+            Activity? activity = null;
+            try
+            {
+                activity = source.CreateActivity(name, kind, parentContext, idFormat: ActivityIdFormat.W3C,
+                    tags: tags ?? CreationTags);
+                return activity?.Start();
+            }
+            catch (Exception ex)
+            {
+                Logging.ESLog.Error("An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span.", ex);
+                RestoreCurrentIf(activity, previous);
+                return null;
+            }
         }
 
         private static Activity? StartLinkedRabbitMQActivity(this ActivitySource source, string name, ActivityKind kind,
             ActivityContext linkedContext = default, ActivityContext parentContext = default,
             IEnumerable<KeyValuePair<string, object?>>? tags = null)
         {
-            List<ActivityLink>? links = null;
-            if (linkedContext != default)
+            Activity? previous = Activity.Current;
+            Activity? activity = null;
+            try
             {
-                links = new List<ActivityLink>();
-                links.Add(new ActivityLink(linkedContext));
-            }
-            return source.CreateActivity(name, kind, parentContext: parentContext,
+                List<ActivityLink>? links = null;
+                if (linkedContext != default)
+                {
+                    links = new List<ActivityLink>();
+                    links.Add(new ActivityLink(linkedContext));
+                }
+                activity = source.CreateActivity(name, kind, parentContext: parentContext,
                     links: links, idFormat: ActivityIdFormat.W3C,
-                    tags: tags ?? CreationTags)
-                ?.Start();
+                    tags: tags ?? CreationTags);
+                return activity?.Start();
+            }
+            catch (Exception ex)
+            {
+                Logging.ESLog.Error("An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span.", ex);
+                RestoreCurrentIf(activity, previous);
+                return null;
+            }
+        }
+
+        // Start sets Current before notifying listeners, so after a throw the failed span is still Current.
+        // The setter ignores a stopped span, so a stopped caller's span is replaced with none.
+        private static void RestoreCurrentIf(Activity? activity, Activity? previous)
+        {
+            if (activity is not null && ReferenceEquals(Activity.Current, activity))
+            {
+                Activity.Current = previous is { IsStopped: false } ? previous : null;
+            }
+        }
+
+        // ActivityStopped is application code; .NET does not catch it. A throw must not lose a
+        // fetch result or leave the span as Activity.Current for later deliveries. #2198.
+        // Its callers run where nothing was current before the span, so clearing is restoring.
+        internal static void SafeDispose(Activity? activity)
+        {
+            if (activity is null)
+            {
+                return;
+            }
+
+            try
+            {
+                activity.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Logging.ESLog.Error("An ActivityListener callback threw while stopping a RabbitMQ span.", ex);
+            }
+
+            RestoreCurrentIf(activity, null);
         }
 
         private static void PopulateMessagingTags(string operationType, string operationName, string routingKey,

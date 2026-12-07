@@ -1229,13 +1229,18 @@ namespace RabbitMQ.Client.Impl
 
                     // Resolve once for this operation and only after the listener gate, so a
                     // no-listener get pays nothing.
-                    using Activity? activity = RabbitMQActivitySource.SubscriberHasListeners
+                    Activity? activity = RabbitMQActivitySource.SubscriberHasListeners
                         ? BasicGetActivity(queue, result)
                         : null;
-
-                    activity?.SetStartTime(k.StartTime);
-
-                    return result;
+                    try
+                    {
+                        activity?.SetStartTime(k.StartTime);
+                        return result;
+                    }
+                    finally
+                    {
+                        RabbitMQActivitySource.SafeDispose(activity);
+                    }
                 }
                 catch (OperationCanceledException)
                 {
