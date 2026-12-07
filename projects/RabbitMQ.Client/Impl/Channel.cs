@@ -1229,7 +1229,6 @@ namespace RabbitMQ.Client.Impl
 
                     // Resolve once for this operation and only after the listener gate, so a
                     // no-listener get pays nothing.
-                    Activity? previous = Activity.Current;
                     Activity? activity = RabbitMQActivitySource.SubscriberHasListeners
                         ? BasicGetActivity(queue, result)
                         : null;
@@ -1240,7 +1239,7 @@ namespace RabbitMQ.Client.Impl
                     }
                     finally
                     {
-                        RabbitMQActivitySource.SafeDispose(activity, previous);
+                        RabbitMQActivitySource.SafeDispose(activity);
                     }
                 }
                 catch (OperationCanceledException)

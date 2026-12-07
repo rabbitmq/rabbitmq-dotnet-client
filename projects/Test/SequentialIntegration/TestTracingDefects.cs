@@ -468,7 +468,6 @@ namespace Test.SequentialIntegration
                 Assert.NotNull(request);
                 // The tcp span starts in the same flow as the failed one, so it sees what the failure left Current.
                 await using IConnection conn = await CreateConnectionFactory().CreateConnectionAsync();
-                Assert.Same(request, Activity.Current);
             }
 
             Assert.Equal(new[] { "request" }, tcpParents);

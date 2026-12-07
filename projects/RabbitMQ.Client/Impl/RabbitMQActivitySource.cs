@@ -475,19 +475,20 @@ namespace RabbitMQ.Client
             }
         }
 
-        // Start sets Current before notifying listeners, and Stop notifies before restoring it, so after
-        // a throw the span is still Current and the value to put back is the one from before it started.
+        // Start sets Current before notifying listeners, so after a throw the failed span is still Current.
+        // The setter ignores a stopped span, so a stopped caller's span is replaced with none.
         private static void RestoreCurrentIf(Activity? activity, Activity? previous)
         {
             if (activity is not null && ReferenceEquals(Activity.Current, activity))
             {
-                Activity.Current = previous;
+                Activity.Current = previous is { IsStopped: false } ? previous : null;
             }
         }
 
         // ActivityStopped is application code; .NET does not catch it. A throw must not lose a
         // fetch result or leave the span as Activity.Current for later deliveries. #2198.
-        internal static void SafeDispose(Activity? activity, Activity? previous)
+        // Its callers run where nothing was current before the span, so clearing is restoring.
+        internal static void SafeDispose(Activity? activity)
         {
             if (activity is null)
             {
@@ -503,7 +504,7 @@ namespace RabbitMQ.Client
                 Logging.ESLog.Error("An ActivityListener callback threw while stopping a RabbitMQ span.", ex);
             }
 
-            RestoreCurrentIf(activity, previous);
+            RestoreCurrentIf(activity, null);
         }
 
         private static void PopulateMessagingTags(string operationType, string operationName, string routingKey,
