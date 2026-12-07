@@ -30,6 +30,7 @@
 //---------------------------------------------------------------------------
 
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
@@ -96,16 +97,11 @@ namespace RabbitMQ.Client.Impl
             return Task.CompletedTask;
         }
 
-        public ISession Lookup(int number)
+        public bool TryLookup(int number, [NotNullWhen(true)] out ISession? session)
         {
             lock (_sessionMap)
             {
-                /*
-                 * Note: rabbitmq/rabbitmq-server#13337
-                 * When investigating the above issue, a couple KeyNotFoundExceptions
-                 * were thrown here during test shutdown. No reliable reproducer.
-                 */
-                return _sessionMap[number];
+                return _sessionMap.TryGetValue(number, out session);
             }
         }
     }
