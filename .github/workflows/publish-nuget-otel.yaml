@@ -1,14 +1,10 @@
 name: publish-nuget-otel
 
-# Publishes RabbitMQ.Client.OpenTelemetry from an existing otel- tag through nuget.org Trusted Publishing.
-# The nuget.org policy matches this file name and the nuget-release-otel environment. #2165.
+# Publishes RabbitMQ.Client.OpenTelemetry through nuget.org Trusted Publishing. Run it on the otel- tag
+# (--ref otel-X.Y.Z-rc.N); the nuget-release-otel environment admits only otel-* tags. #2165.
 on:
   workflow_dispatch:
     inputs:
-      otel_tag:
-        description: 'The otel- tag to publish, for example otel-1.0.0-rc.4'
-        required: true
-        type: string
       client_tag:
         description: 'The RabbitMQ.Client tag on the same commit, for example v7.3.1'
         required: true
@@ -23,19 +19,20 @@ jobs:
     permissions:
       contents: read
     env:
-      OTEL_TAG: ${{ inputs.otel_tag }}
+      REF_TYPE: ${{ github.ref_type }}
+      OTEL_TAG: ${{ github.ref_name }}
       CLIENT_TAG: ${{ inputs.client_tag }}
     steps:
       - name: Validate inputs
         run: |
-          if ($env:OTEL_TAG -cnotmatch '^otel-[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?\z') { 'otel_tag must be otel-X.Y.Z or otel-X.Y.Z-rc.N'; exit 1 }
+          if ($env:REF_TYPE -ne 'tag') { 'run this workflow on an otel- tag: gh workflow run --ref otel-X.Y.Z-rc.N'; exit 1 }
+          if ($env:OTEL_TAG -cnotmatch '^otel-[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?\z') { 'the tag must be otel-X.Y.Z or otel-X.Y.Z-rc.N'; exit 1 }
           if ($env:CLIENT_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+\z') { 'client_tag must be vX.Y.Z'; exit 1 }
       # The PDB checksums must match the LF files SourceLink serves. #2145.
       - run: git config --global core.autocrlf input
       # Full history and tags, so MinVer versions the RabbitMQ.Client dependency from the v tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ inputs.otel_tag }}
           submodules: true
           fetch-depth: 0
           persist-credentials: false
@@ -100,7 +97,7 @@ jobs:
       contents: read
       id-token: write
     env:
-      OTEL_TAG: ${{ inputs.otel_tag }}
+      OTEL_TAG: ${{ github.ref_name }}
     steps:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

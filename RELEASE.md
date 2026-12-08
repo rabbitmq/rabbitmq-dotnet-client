@@ -90,7 +90,7 @@ After the first release published this way, delete the `NUGET_API_KEY` repositor
 
 The OpenTelemetry package takes its version from `otel-` tags and is published by the `publish-nuget-otel.yaml` workflow, run by hand. The package depends on whatever `RabbitMQ.Client` version MinVer computes when it is packed, and uses that client's internals, so it is packed at the `vX.Y.Z` commit; the workflow fails if the two tags are on different commits.
 
-The `publish` job runs in the `nuget-release-otel` environment, whose deployment branch rule allows only `main`: a run started by hand reports the branch it was started from, not the tag it checks out. If the environment is ever recreated, recreate it with that rule before any run, because GitHub creates a missing environment unprotected the first time a job references it.
+The `publish` job runs in the `nuget-release-otel` environment, whose deployment rule allows only `otel-*` tags, so the workflow runs on the tag itself and uses the copy of the workflow in the tagged commit. If the environment is ever recreated, recreate it with that rule before any run, because GitHub creates a missing environment unprotected the first time a job references it.
 
 The workflow and the fallback below need a tag that has `.config/dotnet-tools.json`, which means `v7.3.1` or later.
 
@@ -101,10 +101,10 @@ The workflow and the fallback below need a tag that has `.config/dotnet-tools.js
     git push origin otel-1.0.0-rc.N
     ```
 
-2. Check on nuget.org that the policy is active, then run the workflow from `main`:
+2. Check on nuget.org that the policy is active, then run the workflow on the `otel-` tag:
 
     ```
-    gh workflow run publish-nuget-otel.yaml --repo rabbitmq/rabbitmq-dotnet-client -f otel_tag=otel-1.0.0-rc.N -f client_tag=vX.Y.Z
+    gh workflow run publish-nuget-otel.yaml --repo rabbitmq/rabbitmq-dotnet-client --ref otel-1.0.0-rc.N -f client_tag=vX.Y.Z
     ```
 
     The `build` job packs the package, checks that its version is `1.0.0-rc.N` and its `RabbitMQ.Client` dependency is `X.Y.Z`, and validates it; only the `publish` job can request a nuget.org key.
