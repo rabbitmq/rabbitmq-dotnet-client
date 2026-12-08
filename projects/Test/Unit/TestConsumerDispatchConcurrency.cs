@@ -140,7 +140,7 @@ namespace Test.Unit
              * with no options run a single dispatch loop.
              */
             CreateChannelOptions options =
-                CreateChannelOptions.ForConnection(null, ConnectionConfigWithConcurrency(configured));
+                CreateChannelOptions.ForConnection(null, ConnectionConfigWithConcurrency(configured), serverProperties: null);
 
             Assert.Equal(configured, options.InternalConsumerDispatchConcurrency);
 

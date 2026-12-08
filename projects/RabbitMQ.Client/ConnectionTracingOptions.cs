@@ -71,6 +71,17 @@ namespace RabbitMQ.Client
         public bool? IncludeMessageSizes { get; set; }
 
         /// <summary>
+        /// Tag publish, fetch, and delivery spans with <c>rabbitmq.vhost.name</c> and
+        /// <c>rabbitmq.cluster.name</c>. <see langword="null"/> inherits.
+        /// </summary>
+        /// <remarks>
+        /// Both attributes are defined by the OpenTelemetry semantic conventions
+        /// (open-telemetry/semantic-conventions#4004) but are still at development stability, which
+        /// is why this opts in rather than enabling it unconditionally.
+        /// </remarks>
+        public bool? CaptureVirtualHostAndClusterName { get; set; }
+
+        /// <summary>
         /// Propagates trace context into published messages and out of received ones.
         /// <see langword="null"/> uses the process-wide propagation: the client's default, which uses
         /// <see cref="DistributedContextPropagator.Current"/>, unless the <c>RabbitMQ.Client.OpenTelemetry</c>

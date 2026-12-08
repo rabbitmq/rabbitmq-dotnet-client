@@ -1,0 +1,4 @@
+RabbitMQ.Client.ConnectionTracingOptions.CaptureVirtualHostAndClusterName.get -> bool?
+RabbitMQ.Client.ConnectionTracingOptions.CaptureVirtualHostAndClusterName.set -> void
+RabbitMQ.Client.RabbitMQTracingOptions.CaptureVirtualHostAndClusterName.get -> bool
+RabbitMQ.Client.RabbitMQTracingOptions.CaptureVirtualHostAndClusterName.set -> void
