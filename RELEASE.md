@@ -88,7 +88,11 @@ After the first release published this way, delete the `NUGET_API_KEY` repositor
 
 ### `RabbitMQ.Client.OpenTelemetry` prerelease
 
-The OpenTelemetry package takes its version from `otel-` tags, and the release workflow does not publish it: it pushes only `RabbitMQ.Client`. The package depends on whatever `RabbitMQ.Client` version MinVer computes when it is packed, so pack it at the `vX.Y.Z` commit. Packed from any other commit it depends on a prerelease client, which NuGet rejects for a stable package (NU5104).
+The OpenTelemetry package takes its version from `otel-` tags and is published by the `publish-nuget-otel.yaml` workflow, run by hand. The package depends on whatever `RabbitMQ.Client` version MinVer computes when it is packed, and uses that client's internals, so it is packed at the `vX.Y.Z` commit; the workflow fails if the two tags are on different commits.
+
+The `publish` job runs in the `nuget-release-otel` environment, whose deployment rule allows only `otel-*` tags, so the workflow runs on the tag itself and uses the copy of the workflow in the tagged commit. If the environment is ever recreated, recreate it with that rule before any run, because GitHub creates a missing environment unprotected the first time a job references it.
+
+The workflow and the fallback below need a tag that has `.config/dotnet-tools.json`, which means `v7.3.1` or later.
 
 1. Once `vX.Y.Z` is tagged, tag the same commit and push the tag:
 
@@ -97,20 +101,27 @@ The OpenTelemetry package takes its version from `otel-` tags, and the release w
     git push origin otel-1.0.0-rc.N
     ```
 
-2. Build at the tag on Windows, as the release workflow builds `RabbitMQ.Client`, from a clone with LF line endings so the symbols' checksums match the files SourceLink serves. The build also packs `RabbitMQ.Client`; do not push that one. Then validate the package.
+2. Check on nuget.org that the policy is active, then run the workflow on the `otel-` tag:
 
     ```
-    git -c core.autocrlf=input clone --recurse-submodules --branch otel-1.0.0-rc.N https://github.com/rabbitmq/rabbitmq-dotnet-client.git
-    cd rabbitmq-dotnet-client
-    dotnet build projects/RabbitMQ.Client.OpenTelemetry/RabbitMQ.Client.OpenTelemetry.csproj --configuration Release --property CI=true
-    dotnet tool restore
-    dotnet meziantou.validate-nuget-package packages/RabbitMQ.Client.OpenTelemetry.1.0.0-rc.N.nupkg --excluded-rules PackageIdAvailableOnNuGetOrg
+    gh workflow run publish-nuget-otel.yaml --repo rabbitmq/rabbitmq-dotnet-client --ref otel-1.0.0-rc.N -f client_tag=vX.Y.Z
     ```
 
-3. Check that `packages/RabbitMQ.Client.OpenTelemetry.1.0.0-rc.N.nupkg` has version `1.0.0-rc.N` and a `RabbitMQ.Client` dependency of `X.Y.Z`, then push it. Its `.snupkg` is pushed with it.
+    The `build` job packs the package, checks that its version is `1.0.0-rc.N` and its `RabbitMQ.Client` dependency is `X.Y.Z`, and validates it; only the `publish` job can request a nuget.org key.
 
-    ```
-    dotnet nuget push -k NUGET_API_KEY -s https://api.nuget.org/v3/index.json packages/RabbitMQ.Client.OpenTelemetry.1.0.0-rc.N.nupkg
-    ```
+The push uses a Trusted Publishing policy of its own, owned by the `RabbitMQ` account, with repository `rabbitmq/rabbitmq-dotnet-client`, workflow file `publish-nuget-otel.yaml` and environment `nuget-release-otel`. The policy is scoped to `RabbitMQ.Client.OpenTelemetry` and to pushing new versions only. It was created by `lukebakken`, and the `user:` input of its `NuGet/login` step must be that account. Like the `RabbitMQ.Client` policy above, it stays temporary until its first successful use.
+
+Until the workflow has published a package, the manual path stays as the fallback. Build at the tag on Windows from a clone with LF line endings, validate, check that `packages/RabbitMQ.Client.OpenTelemetry.1.0.0-rc.N.nupkg` has version `1.0.0-rc.N` and a `RabbitMQ.Client` dependency of `X.Y.Z`, and push with an API key:
+
+```
+git -c core.autocrlf=input clone --recurse-submodules --branch otel-1.0.0-rc.N https://github.com/rabbitmq/rabbitmq-dotnet-client.git
+cd rabbitmq-dotnet-client
+dotnet build projects/RabbitMQ.Client.OpenTelemetry/RabbitMQ.Client.OpenTelemetry.csproj --configuration Release --property CI=true
+dotnet tool restore
+dotnet meziantou.validate-nuget-package packages/RabbitMQ.Client.OpenTelemetry.1.0.0-rc.N.nupkg --excluded-rules PackageIdAvailableOnNuGetOrg
+dotnet nuget push -k NUGET_API_KEY -s https://api.nuget.org/v3/index.json packages/RabbitMQ.Client.OpenTelemetry.1.0.0-rc.N.nupkg
+```
+
+After the first publish through the workflow, remove this fallback and revoke the API key the manual push used.
 
 A prerelease leaves the package's `PublicAPI.Unshipped.txt` entries in place; they move to `PublicAPI.Shipped.txt` in the commit tagged for 1.0.0.
