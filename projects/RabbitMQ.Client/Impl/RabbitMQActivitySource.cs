@@ -36,8 +36,8 @@ namespace RabbitMQ.Client
         internal const string ProtocolVersion = "network.protocol.version";
         internal const string RabbitMQDeliveryTag = "messaging.rabbitmq.message.delivery_tag";
 
-        internal const string RabbitMQVirtualHost = "messaging.rabbitmq.vhost.name";
-        internal const string RabbitMQClusterName = "messaging.rabbitmq.cluster.name";
+        internal const string RabbitMQVirtualHost = "rabbitmq.vhost.name";
+        internal const string RabbitMQClusterName = "rabbitmq.cluster.name";
 
         // error.type is Stable in the messaging convention, and is Conditionally
         // Required "if and only if the messaging operation has failed".

@@ -63,10 +63,10 @@ namespace RabbitMQ.Client
 
         /// <summary>
         /// When <see langword="true"/>, publish, fetch, and delivery spans are tagged with
-        /// <c>messaging.rabbitmq.vhost.name</c> and <c>messaging.rabbitmq.cluster.name</c>. Defaults
-        /// to <see langword="false"/>: neither attribute is part of the OpenTelemetry messaging
-        /// semantic conventions yet (open-telemetry/semantic-conventions#3997), so this opts in
-        /// rather than committing to a stable attribute shape ahead of that discussion.
+        /// <c>rabbitmq.vhost.name</c> and <c>rabbitmq.cluster.name</c>. Defaults to
+        /// <see langword="false"/>: both attributes are defined by the OpenTelemetry semantic
+        /// conventions (open-telemetry/semantic-conventions#4004) but are still at development
+        /// stability, so this opts in rather than committing to a stable attribute shape.
         /// </summary>
         public bool CaptureVirtualHostAndClusterName { get; set; } = false;
 

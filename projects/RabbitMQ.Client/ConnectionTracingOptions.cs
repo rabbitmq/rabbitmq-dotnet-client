@@ -71,13 +71,13 @@ namespace RabbitMQ.Client
         public bool? IncludeMessageSizes { get; set; }
 
         /// <summary>
-        /// Tag publish, fetch, and delivery spans with <c>messaging.rabbitmq.vhost.name</c> and
-        /// <c>messaging.rabbitmq.cluster.name</c>. <see langword="null"/> inherits.
+        /// Tag publish, fetch, and delivery spans with <c>rabbitmq.vhost.name</c> and
+        /// <c>rabbitmq.cluster.name</c>. <see langword="null"/> inherits.
         /// </summary>
         /// <remarks>
-        /// Neither attribute is part of the OpenTelemetry messaging semantic conventions yet
-        /// (open-telemetry/semantic-conventions#3997), which is why this opts in rather than
-        /// enabling it unconditionally.
+        /// Both attributes are defined by the OpenTelemetry semantic conventions
+        /// (open-telemetry/semantic-conventions#4004) but are still at development stability, which
+        /// is why this opts in rather than enabling it unconditionally.
         /// </remarks>
         public bool? CaptureVirtualHostAndClusterName { get; set; }
 
