@@ -1,0 +1,124 @@
+name: publish-nuget-otel
+
+# Publishes RabbitMQ.Client.OpenTelemetry from an existing otel- tag through nuget.org Trusted Publishing.
+# The nuget.org policy matches this file name and the nuget-release-otel environment. #2165.
+on:
+  workflow_dispatch:
+    inputs:
+      otel_tag:
+        description: 'The otel- tag to publish, for example otel-1.0.0-rc.4'
+        required: true
+        type: string
+      client_tag:
+        description: 'The RabbitMQ.Client tag on the same commit, for example v7.3.1'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      OTEL_TAG: ${{ inputs.otel_tag }}
+      CLIENT_TAG: ${{ inputs.client_tag }}
+    steps:
+      - name: Validate inputs
+        run: |
+          if ($env:OTEL_TAG -cnotmatch '^otel-[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?\z') { 'otel_tag must be otel-X.Y.Z or otel-X.Y.Z-rc.N'; exit 1 }
+          if ($env:CLIENT_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+\z') { 'client_tag must be vX.Y.Z'; exit 1 }
+      # The PDB checksums must match the LF files SourceLink serves. #2145.
+      - run: git config --global core.autocrlf input
+      # Full history and tags, so MinVer versions the RabbitMQ.Client dependency from the v tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.otel_tag }}
+          submodules: true
+          fetch-depth: 0
+          persist-credentials: false
+      # The package depends on the client version MinVer computes here and uses its internals, so both
+      # must come from one commit.
+      - name: Check both tags are on one commit
+        run: |
+          $otel = git rev-parse --verify --quiet "refs/tags/$($env:OTEL_TAG)^{commit}"
+          $client = git rev-parse --verify --quiet "refs/tags/$($env:CLIENT_TAG)^{commit}"
+          if (-not $otel) { "tag $($env:OTEL_TAG) not found"; exit 1 }
+          if (-not $client) { "tag $($env:CLIENT_TAG) not found"; exit 1 }
+          if ($otel -ne $client) { "$($env:OTEL_TAG) is $otel but $($env:CLIENT_TAG) is $client"; exit 1 }
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build (Release)
+        run: dotnet build ${{ github.workspace }}\projects\RabbitMQ.Client.OpenTelemetry\RabbitMQ.Client.OpenTelemetry.csproj --configuration=Release --property CI=true
+      - name: Validate package
+        run: |
+          # The validator accepts a CRLF checksum, so check the checkout itself.
+          $crlf = git ls-files --eol -- '*.cs' | Select-String 'w/crlf'
+          if ($crlf) { $crlf; exit 1 }
+          $version = $env:OTEL_TAG.Substring('otel-'.Length)
+          $clientVersion = $env:CLIENT_TAG.Substring(1)
+          $nupkg = "${{ github.workspace }}\packages\RabbitMQ.Client.OpenTelemetry.$version.nupkg"
+          if (-not (Test-Path $nupkg)) { "expected $nupkg"; Get-ChildItem ${{ github.workspace }}\packages; exit 1 }
+          if (-not (Test-Path ([IO.Path]::ChangeExtension($nupkg, '.snupkg')))) { "missing the .snupkg beside $nupkg"; exit 1 }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead($nupkg)
+          try {
+            $entry = $zip.Entries | Where-Object { $_.FullName -eq 'RabbitMQ.Client.OpenTelemetry.nuspec' }
+            $reader = New-Object IO.StreamReader($entry.Open())
+            [xml]$nuspec = $reader.ReadToEnd()
+            $reader.Dispose()
+          } finally { $zip.Dispose() }
+          $ns = @{ n = $nuspec.DocumentElement.NamespaceURI }
+          $packed = (Select-Xml -Xml $nuspec -XPath '/n:package/n:metadata/n:version' -Namespace $ns).Node.InnerText
+          if ($packed -ne $version) { "packed version $packed, expected $version"; exit 1 }
+          $deps = @(Select-Xml -Xml $nuspec -XPath "//n:dependency[@id='RabbitMQ.Client']" -Namespace $ns | ForEach-Object { $_.Node.version })
+          if ($deps.Count -eq 0) { 'no RabbitMQ.Client dependency in the nuspec'; exit 1 }
+          $wrong = @($deps | Where-Object { $_ -ne $clientVersion })
+          if ($wrong.Count -gt 0) { "RabbitMQ.Client dependency $($wrong -join ', '), expected $clientVersion"; exit 1 }
+          dotnet tool restore
+          dotnet meziantou.validate-nuget-package $nupkg --excluded-rules PackageIdAvailableOnNuGetOrg --only-report-errors
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: otel-package
+          path: |
+            packages/RabbitMQ.Client.OpenTelemetry.*.nupkg
+            packages/RabbitMQ.Client.OpenTelemetry.*.snupkg
+          if-no-files-found: error
+
+  # Only this job can request a nuget.org key; the build, which restores packages and runs MSBuild,
+  # never holds the token.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: nuget-release-otel
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      OTEL_TAG: ${{ inputs.otel_tag }}
+    steps:
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Download package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: otel-package
+          path: packages
+      - name: NuGet Trusted Publishing login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: nuget-login
+        with:
+          user: suchitd
+      - name: Publish to NuGet.org
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: |
+          version="${OTEL_TAG#otel-}"
+          dotnet nuget push --skip-duplicate --api-key "$NUGET_API_KEY" --source 'https://api.nuget.org/v3/index.json' "packages/RabbitMQ.Client.OpenTelemetry.$version.nupkg"
