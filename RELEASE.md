@@ -90,7 +90,7 @@ After the first release published this way, delete the `NUGET_API_KEY` repositor
 
 The OpenTelemetry package takes its version from `otel-` tags and is published by the `publish-nuget-otel.yaml` workflow, run by hand. The package depends on whatever `RabbitMQ.Client` version MinVer computes when it is packed, and uses that client's internals, so it is packed at the `vX.Y.Z` commit; the workflow fails if the two tags are on different commits.
 
-Before the first run, a maintainer with admin rights creates the `nuget-release-otel` environment in the repository settings, with a required reviewer and a deployment branch rule allowing only `main`; a run started by hand reports the branch it was started from, not the tag it checks out. GitHub creates a missing environment unprotected the first time a job references it, so this comes before the nuget.org policy and before any run. Then create the policy (see below) and run the workflow within 7 days, while the new policy is still temporary.
+The `publish` job runs in the `nuget-release-otel` environment, whose deployment branch rule allows only `main`: a run started by hand reports the branch it was started from, not the tag it checks out. If the environment is ever recreated, recreate it with that rule before any run, because GitHub creates a missing environment unprotected the first time a job references it.
 
 The workflow and the fallback below need a tag that has `.config/dotnet-tools.json`, which means `v7.3.1` or later.
 
@@ -101,7 +101,7 @@ The workflow and the fallback below need a tag that has `.config/dotnet-tools.js
     git push origin otel-1.0.0-rc.N
     ```
 
-2. Check on nuget.org that the policy is active, then run the workflow and approve its `publish` job in the `nuget-release-otel` environment:
+2. Check on nuget.org that the policy is active, then run the workflow from `main`:
 
     ```
     gh workflow run publish-nuget-otel.yaml --repo rabbitmq/rabbitmq-dotnet-client -f otel_tag=otel-1.0.0-rc.N -f client_tag=vX.Y.Z
