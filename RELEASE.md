@@ -109,7 +109,7 @@ The workflow and the fallback below need a tag that has `.config/dotnet-tools.js
 
     The `build` job packs the package, checks that its version is `1.0.0-rc.N` and its `RabbitMQ.Client` dependency is `X.Y.Z`, and validates it; only the `publish` job can request a nuget.org key.
 
-The push uses a Trusted Publishing policy of its own, owned by the `RabbitMQ` account, with repository `rabbitmq/rabbitmq-dotnet-client`, workflow file `publish-nuget-otel.yaml` and environment `nuget-release-otel`. The `user:` input of its `NuGet/login` step is `suchitd` and must be the account that created that policy. Like the `RabbitMQ.Client` policy above, it stays temporary until its first successful use.
+The push uses a Trusted Publishing policy of its own, owned by the `RabbitMQ` account, with repository `rabbitmq/rabbitmq-dotnet-client`, workflow file `publish-nuget-otel.yaml` and environment `nuget-release-otel`. The policy is scoped to `RabbitMQ.Client.OpenTelemetry` and to pushing new versions only. It was created by `lukebakken`, and the `user:` input of its `NuGet/login` step must be that account. Like the `RabbitMQ.Client` policy above, it stays temporary until its first successful use.
 
 Until the workflow has published a package, the manual path stays as the fallback. Build at the tag on Windows from a clone with LF line endings, validate, check that `packages/RabbitMQ.Client.OpenTelemetry.1.0.0-rc.N.nupkg` has version `1.0.0-rc.N` and a `RabbitMQ.Client` dependency of `X.Y.Z`, and push with an API key:
 
