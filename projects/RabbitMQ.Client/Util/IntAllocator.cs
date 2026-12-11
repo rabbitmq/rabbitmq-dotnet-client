@@ -48,6 +48,7 @@ namespace RabbitMQ.Client.Util
         /// A bit is UNSET/false in freeSet if the corresponding integer is ALLOCATED
         /// </summary>
         private readonly BitArray _freeSet;
+        private int _lastIndex;
 
         /// <summary>
         /// Creates an IntAllocator allocating integer IDs within the
@@ -71,12 +72,13 @@ namespace RabbitMQ.Client.Util
 
         public int Allocate()
         {
-            int setIndex = nextSetBit();
+            int setIndex = NextSetBit(_lastIndex);
             if (setIndex < 0) // no free integers are available
             {
                 return -1;
             }
             _freeSet.Set(setIndex, false);
+            _lastIndex = (setIndex + 1 == _numberOfBits) ? 0 : setIndex + 1;
             return setIndex + _loRange;
         }
 
@@ -90,17 +92,19 @@ namespace RabbitMQ.Client.Util
             _freeSet.Set(setIndex, true); // true means "unallocated"
         }
 
-        /// <summary>
-        /// Note: this is different than the Java implementation, because we need to
-        /// preserve the prior behavior of always reserving low integers, if available.
-        /// See <c>Test.Integration.AllocateAfterFreeingMany</c>
-        /// </summary>
-        /// <returns>index of the next unallocated bit</returns>
-        private int nextSetBit()
+        private int NextSetBit(int startIndex)
         {
-            for (int i = 0; i < _freeSet.Count; i++)
+            for (int i = startIndex; i < _numberOfBits; i++)
             {
                 if (_freeSet.Get(i)) // true means "unallocated"
+                {
+                    return i;
+                }
+            }
+
+            for (int i = 0; i < startIndex; i++)
+            {
+                if (_freeSet.Get(i))
                 {
                     return i;
                 }
