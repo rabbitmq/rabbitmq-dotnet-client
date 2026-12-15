@@ -41,6 +41,7 @@ using OpenTelemetry;
 using OpenTelemetry.Context.Propagation;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Impl;
 using Xunit;
 using Xunit.Abstractions;
@@ -517,6 +518,110 @@ namespace Test.SequentialIntegration
             BasicGetResult fetched = await ch.BasicGetAsync(queueName, autoAck: true);
             Assert.NotNull(fetched);
             publishRecorder.VerifyActivityRecordedOnce();
+        }
+
+        [Fact]
+        public async Task AThrowingActivityStoppedDoesNotFailAConfirmedPublish_GH2218()
+        {
+            int thrown = 0;
+            using var throwing = new ActivityListener
+            {
+                ShouldListenTo = source => source.Name == RabbitMQActivitySource.PublisherSourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = _ =>
+                {
+                    Interlocked.Increment(ref thrown);
+                    throw new InvalidOperationException("ActivityStopped bug");
+                },
+            };
+            ActivitySource.AddActivityListener(throwing);
+
+            string queueName = GenerateQueueName();
+            await using IConnection conn = await CreateConnectionFactory().CreateConnectionAsync();
+            await using IChannel ch = await conn.CreateChannelAsync(
+                new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true));
+            await ch.QueueDeclareAsync(queueName, durable: false, exclusive: true, autoDelete: false);
+
+            // A throw here fails a publish the broker already confirmed, so a retry duplicates it.
+            await ch.BasicPublishAsync("", queueName, Encoding.UTF8.GetBytes("hi"));
+
+            Assert.True(Volatile.Read(ref thrown) > 0, "the listener never threw, so this test checks nothing");
+            BasicGetResult fetched = await ch.BasicGetAsync(queueName, autoAck: true);
+            Assert.NotNull(fetched);
+        }
+
+        [Fact]
+        public async Task AThrowingActivityStoppedDoesNotFailAConnectionOrItsRecovery_GH2218()
+        {
+            var stopped = new List<string>();
+            using var throwing = new ActivityListener
+            {
+                ShouldListenTo = source => source.Name == RabbitMQActivitySource.ConnectionSourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = activity =>
+                {
+                    lock (stopped)
+                    {
+                        stopped.Add(activity.OperationName);
+                    }
+
+                    throw new InvalidOperationException("ActivityStopped bug");
+                },
+            };
+            ActivitySource.AddActivityListener(throwing);
+
+            ConnectionFactory cf = CreateConnectionFactory();
+            cf.AutomaticRecoveryEnabled = true;
+            cf.NetworkRecoveryInterval = TimeSpan.FromMilliseconds(500);
+            await using IConnection conn = await cf.CreateConnectionAsync();
+            Assert.True(conn.IsOpen);
+
+            await CloseAndWaitForRecoveryAsync((AutorecoveringConnection)conn);
+            Assert.True(conn.IsOpen);
+            lock (stopped)
+            {
+                // Two of each: the first connection and the recovery.
+                Assert.Equal(2, stopped.Count(n => n == "connection attempt"));
+                Assert.Equal(2, stopped.Count(n => n == "tcp connection attempt"));
+            }
+        }
+
+        [Fact]
+        public async Task AThrowingExceptionRecorderDoesNotReplaceTheConnectionFailure_GH2218()
+        {
+            int thrown = 0;
+            var stopped = new List<Activity>();
+            using var throwing = new ActivityListener
+            {
+                ShouldListenTo = source => source.Name == RabbitMQActivitySource.ConnectionSourceName,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ExceptionRecorder = (Activity _, Exception _, ref TagList _) =>
+                {
+                    Interlocked.Increment(ref thrown);
+                    throw new InvalidOperationException("ExceptionRecorder bug");
+                },
+                ActivityStopped = activity =>
+                {
+                    lock (stopped)
+                    {
+                        stopped.Add(activity);
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(throwing);
+
+            ConnectionFactory cf = CreateConnectionFactory();
+            var unreachable = new AmqpTcpEndpoint("localhost", 1234);
+            await Assert.ThrowsAsync<BrokerUnreachableException>(
+                () => cf.CreateConnectionAsync(new List<AmqpTcpEndpoint> { unreachable }));
+
+            Assert.True(Volatile.Read(ref thrown) > 0, "the recorder never threw, so this test checks nothing");
+            lock (stopped)
+            {
+                Activity connectionActivity = Assert.Single(stopped, a => a.OperationName == "connection attempt");
+                // The remaining error signals still reach the span.
+                connectionActivity.IsInError();
+            }
         }
 
         private static ActivityListener CreateThrowingStartListener(bool throwOnSample)

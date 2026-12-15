@@ -499,9 +499,9 @@ namespace RabbitMQ.Client
             }
         }
 
-        // ActivityStopped is application code; .NET does not catch it. A throw must not lose a
-        // fetch result or leave the span as Activity.Current for later deliveries. #2198.
-        // Its callers run where nothing was current before the span, so clearing is restoring.
+        // ActivityStopped is application code; .NET does not catch it. A throw must not fail an
+        // operation that succeeded or leave the span as Activity.Current. #2198, #2218.
+        // Parent is the span Current at start, or null under a remote parent (deliver and fetch only).
         internal static void SafeDispose(Activity? activity)
         {
             if (activity is null)
@@ -518,7 +518,7 @@ namespace RabbitMQ.Client
                 Logging.ESLog.Error("An ActivityListener callback threw while stopping a RabbitMQ span.", ex);
             }
 
-            RestoreCurrentIf(activity, null);
+            RestoreCurrentIf(activity, activity.Parent);
         }
 
         private static void PopulateMessagingTags(string operationType, string operationName, string routingKey,
@@ -766,7 +766,16 @@ namespace RabbitMQ.Client
                 return;
             }
 
-            activity.AddException(exception);
+            try
+            {
+                // Runs ActivityListener.ExceptionRecorder, which .NET does not catch; it must not replace exception. #2218.
+                activity.AddException(exception);
+            }
+            catch (Exception ex)
+            {
+                Logging.ESLog.Error("An ActivityListener callback threw while recording an exception on a RabbitMQ span.", ex);
+            }
+
             activity.SetStatus(ActivityStatusCode.Error, exception.Message);
             activity.SetTag(ErrorType, exception.GetType().FullName);
         }

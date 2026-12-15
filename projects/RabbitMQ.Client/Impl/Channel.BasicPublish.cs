@@ -270,7 +270,7 @@ namespace RabbitMQ.Client.Impl
                     {
                         // Dispose here, not via `using`, so the span outlives the
                         // confirmation await above whose catch may record on it.
-                        sendActivity?.Dispose();
+                        RabbitMQActivitySource.SafeDispose(sendActivity);
                     }
                 }
             }
@@ -427,7 +427,7 @@ namespace RabbitMQ.Client.Impl
                     {
                         // Dispose here, not via `using`, so the span outlives the
                         // confirmation await above whose catch may record on it.
-                        sendActivity?.Dispose();
+                        RabbitMQActivitySource.SafeDispose(sendActivity);
                     }
                 }
             }

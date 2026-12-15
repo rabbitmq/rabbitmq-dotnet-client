@@ -46,7 +46,7 @@ namespace RabbitMQ.Client
             foreach (AmqpTcpEndpoint ep in resolver.All())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using Activity? tcpConnectionActivity = RabbitMQActivitySource.OpenTcpConnection(ep);
+                Activity? tcpConnectionActivity = RabbitMQActivitySource.OpenTcpConnection(ep);
 
                 try
                 {
@@ -75,6 +75,10 @@ namespace RabbitMQ.Client
                 {
                     tcpConnectionActivity.SetActivityError(e);
                     exceptions.Add(e);
+                }
+                finally
+                {
+                    RabbitMQActivitySource.SafeDispose(tcpConnectionActivity);
                 }
             }
 
