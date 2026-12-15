@@ -47,6 +47,7 @@ namespace RabbitMQ.Client.Impl
         private readonly IntAllocator _ints;
         private readonly Connection _connection;
         private readonly Dictionary<int, ISession> _sessionMap = new Dictionary<int, ISession>();
+        private readonly HashSet<int> _awaitingCloseOk = new HashSet<int>();
 
         public SessionManager(Connection connection,
             ushort channelMax, uint maxInboundMessageBodySize)
@@ -79,7 +80,7 @@ namespace RabbitMQ.Client.Impl
                 }
 
                 ISession session = new Session(_connection,
-                    (ushort)channelNumber, _maxInboundMessageBodySize);
+                    (ushort)channelNumber, _maxInboundMessageBodySize, this);
                 session.SessionShutdownAsync += HandleSessionShutdownAsync;
                 _sessionMap[channelNumber] = session;
                 return session;
@@ -91,10 +92,38 @@ namespace RabbitMQ.Client.Impl
             lock (_sessionMap)
             {
                 var session = (ISession)sender!;
-                _sessionMap.Remove(session.ChannelNumber);
-                _ints.Free(session.ChannelNumber);
+                int channelNumber = session.ChannelNumber;
+                if (!_sessionMap.TryGetValue(channelNumber, out ISession? current)
+                    || !ReferenceEquals(current, session))
+                {
+                    return Task.CompletedTask;
+                }
+
+                _sessionMap.Remove(channelNumber);
+                if (session is Session s && s.IsAwaitingCloseOk && _connection.IsOpen)
+                {
+                    _awaitingCloseOk.Add(channelNumber);
+                }
+                else
+                {
+                    _ints.Free(channelNumber);
+                }
             }
             return Task.CompletedTask;
+        }
+
+        public bool ReleaseAwaitingCloseOk(int number)
+        {
+            lock (_sessionMap)
+            {
+                if (_awaitingCloseOk.Remove(number))
+                {
+                    _ints.Free(number);
+                    return true;
+                }
+
+                return false;
+            }
         }
 
         public bool TryLookup(int number, [NotNullWhen(true)] out ISession? session)

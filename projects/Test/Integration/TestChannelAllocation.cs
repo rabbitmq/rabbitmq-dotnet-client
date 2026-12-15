@@ -103,7 +103,7 @@ namespace Test.Integration
             await ch0.DisposeAsync();
 
             IChannel ch1 = await _c.CreateChannelAsync();
-            Assert.Equal(1, ChannelNumber(ch1));
+            Assert.Equal(2, ChannelNumber(ch1));
             await ch1.CloseAsync();
             await ch1.DisposeAsync();
         }
@@ -131,16 +131,58 @@ namespace Test.Integration
                 channels.Add(await _c.CreateChannelAsync());
             }
 
-            // In the current implementation the list should actually
-            // already be sorted, but we don't want to force that behavior
             channels.Sort(CompareChannels);
 
-            int k = 1;
+            int k = CHANNEL_COUNT + 1;
             foreach (IChannel channel in channels)
             {
                 Assert.Equal(k++, ChannelNumber(channel));
                 await channel.CloseAsync();
                 await channel.DisposeAsync();
+            }
+        }
+
+        [Fact]
+        public async Task AllocateWrapsAroundChannelMax_GH2217()
+        {
+            const ushort channelMax = 10;
+            var cf = new ConnectionFactory
+            {
+                RequestedChannelMax = channelMax,
+                ContinuationTimeout = IntegrationFixture.WaitSpan,
+                HandshakeContinuationTimeout = IntegrationFixture.WaitSpan,
+                ClientProvidedName = nameof(AllocateWrapsAroundChannelMax_GH2217)
+            };
+
+            await using IConnection conn = await cf.CreateConnectionAsync();
+            var channels = new List<IChannel>();
+
+            for (int i = 1; i <= channelMax; i++)
+            {
+                IChannel ch = await conn.CreateChannelAsync();
+                Assert.Equal(i, ChannelNumber(ch));
+                channels.Add(ch);
+            }
+
+            foreach (IChannel ch in channels)
+            {
+                await ch.CloseAsync();
+                await ch.DisposeAsync();
+            }
+
+            channels.Clear();
+
+            for (int i = 1; i <= channelMax; i++)
+            {
+                IChannel ch = await conn.CreateChannelAsync();
+                Assert.Equal(i, ChannelNumber(ch));
+                channels.Add(ch);
+            }
+
+            foreach (IChannel ch in channels)
+            {
+                await ch.CloseAsync();
+                await ch.DisposeAsync();
             }
         }
 

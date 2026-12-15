@@ -78,5 +78,29 @@ namespace Test.Unit
                 allocated.Add(a);
             }
         }
+
+        [Fact]
+        public void AllocateDoesNotReuseFreedImmediately_GH2217()
+        {
+            var allocator = new IntAllocator(1, 3);
+            Assert.Equal(1, allocator.Allocate());
+            allocator.Free(1);
+
+            Assert.Equal(2, allocator.Allocate());
+            Assert.Equal(3, allocator.Allocate());
+            Assert.Equal(1, allocator.Allocate());
+            Assert.Equal(-1, allocator.Allocate());
+        }
+
+        [Fact]
+        public void AllocateSingleValueRange_GH2217()
+        {
+            var allocator = new IntAllocator(1, 1);
+            Assert.Equal(1, allocator.Allocate());
+            Assert.Equal(-1, allocator.Allocate());
+
+            allocator.Free(1);
+            Assert.Equal(1, allocator.Allocate());
+        }
     }
 }

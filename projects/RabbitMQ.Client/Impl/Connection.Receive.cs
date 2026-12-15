@@ -230,20 +230,30 @@ namespace RabbitMQ.Client.Impl
 
         private async Task HandleFrameForMissingSessionAsync(InboundFrame frame, CancellationToken cancellationToken)
         {
-            if (frame.Type == FrameType.FrameMethod
-                && frame.Payload.Length >= 4
-                && (ProtocolCommandId)NetworkOrderDeserializer.ReadUInt32(frame.Payload.Span)
-                    == ProtocolCommandId.ChannelClose)
+            if (frame.Type == FrameType.FrameMethod && frame.Payload.Length >= 4)
             {
-                ESLog.Info(
-                    "Received channel.close for channel {0} after its session was removed; sending channel.close-ok.",
-                    frame.Channel);
+                var commandId = (ProtocolCommandId)NetworkOrderDeserializer.ReadUInt32(frame.Payload.Span);
+                if (commandId == ProtocolCommandId.ChannelClose)
+                {
+                    ESLog.Info(
+                        "Received channel.close for channel {0} after its session was removed; sending channel.close-ok.",
+                        frame.Channel);
 
-                var closeOk = new ChannelCloseOk();
-                OutgoingFrame bytes = Framing.SerializeToFrames(ref closeOk, (ushort)frame.Channel);
-                await WriteAsync(bytes, cancellationToken)
-                    .ConfigureAwait(false);
-                return;
+                    var closeOk = new ChannelCloseOk();
+                    OutgoingFrame bytes = Framing.SerializeToFrames(ref closeOk, (ushort)frame.Channel);
+                    await WriteAsync(bytes, cancellationToken)
+                        .ConfigureAwait(false);
+                    return;
+                }
+
+                if (commandId == ProtocolCommandId.ChannelCloseOk
+                    && _sessionManager.ReleaseAwaitingCloseOk(frame.Channel))
+                {
+                    ESLog.Info(
+                        "Received late channel.close-ok for channel {0}; releasing reserved channel number.",
+                        frame.Channel);
+                    return;
+                }
             }
 
             ESLog.Info(

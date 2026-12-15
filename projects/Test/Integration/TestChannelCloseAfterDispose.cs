@@ -29,6 +29,7 @@
 //  Copyright (c) 2007-2026 Broadcom. All Rights Reserved.
 //---------------------------------------------------------------------------
 
+using System;
 using System.Threading.Tasks;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
@@ -46,7 +47,37 @@ namespace Test.Integration
         // The broker refuses the noWait delete with channel.close, then answers the dispose's own close
         // with a close-ok that arrives after the session is gone. One attempt can miss the window, so repeat.
         [Fact]
-        public async Task AFrameAfterDisposeKeepsTheConnectionOpen_GH2206()
+        public Task AFrameAfterDisposeKeepsTheConnectionOpen_GH2206()
+        {
+            return RunCrossingCloseLoopAsync(afterDisposeAsync: null);
+        }
+
+        [Fact]
+        public Task NewChannelCreatedRightAfterCrossingCloseStaysOpen_GH2217()
+        {
+            return RunCrossingCloseLoopAsync(async (closedChannelNumber, survivorQueue) =>
+            {
+                IChannel ch2 = await _conn.CreateChannelAsync();
+                try
+                {
+                    Assert.NotEqual(closedChannelNumber, ch2.ChannelNumber);
+                    Assert.True(ch2.IsOpen);
+                    await ch2.QueueDeclarePassiveAsync(survivorQueue);
+                }
+                finally
+                {
+                    try
+                    {
+                        await ch2.DisposeAsync();
+                    }
+                    catch
+                    {
+                    }
+                }
+            });
+        }
+
+        private async Task RunCrossingCloseLoopAsync(Func<int, string, Task> afterDisposeAsync)
         {
             string survivorQueue = GenerateQueueName();
             await _channel.QueueDeclareAsync(survivorQueue, false, true, false);
@@ -76,12 +107,18 @@ namespace Test.Integration
                     try
                     {
                         ch = await _conn.CreateChannelAsync();
+                        int closedChannelNumber = ch.ChannelNumber;
                         await ch.ExchangeDeclareAsync(exchange, ExchangeType.Fanout, false, false);
                         await ch.QueueDeclareAsync(queue, false, true, false);
                         await ch.QueueBindAsync(queue, exchange, string.Empty);
 
                         await ch.ExchangeDeleteAsync(exchange, ifUnused: true, noWait: true);
                         await ch.DisposeAsync();
+
+                        if (afterDisposeAsync is not null)
+                        {
+                            await afterDisposeAsync(closedChannelNumber, survivorQueue);
+                        }
 
                         if (unexpectedShutdown.Task.IsCompleted)
                         {
