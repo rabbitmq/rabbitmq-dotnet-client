@@ -291,6 +291,62 @@ namespace Test.SequentialIntegration
             Assert.Same(request, await forked);
         }
 
+        [Fact]
+        public async Task AReconnectionSpanIsNotAChildOfTheFirstConnectionSpan_GH2196()
+        {
+            using var connectionRecorder = new ActivityRecorder(RabbitMQActivitySource.ConnectionSourceName, "connection attempt")
+            { VerifyParent = false };
+            ConnectionFactory cf = CreateConnectionFactory();
+            cf.AutomaticRecoveryEnabled = true;
+            await using var conn = (AutorecoveringConnection)await cf.CreateConnectionAsync();
+
+            await CloseAndWaitForRecoveryAsync(conn);
+
+            connectionRecorder.VerifyActivityRecorded(2);
+            Assert.All(connectionRecorder.FinishedActivities, a => Assert.Null(a.ParentId));
+        }
+
+        [Fact]
+        public async Task ADeliveryLeavesTheChannelCreatorsBaggageAlone_GH2197()
+        {
+            using var scope = new TracingConfigurationScope();
+            PinDefaultProcessWideOptions();
+            DistributedContextPropagator original = DistributedContextPropagator.Current;
+            DistributedContextPropagator.Current = new OpenTelemetryPropagator();
+            try
+            {
+                using var deliverRecorder = new ActivityRecorder(RabbitMQActivitySource.SubscriberSourceName, "deliver")
+                { VerifyParent = false };
+                string queueName = GenerateQueueName();
+                ConnectionFactory cf = CreateConnectionFactory();
+                cf.TracingOptions = new ConnectionTracingOptions { UseRoutingKeyAsOperationName = false };
+                await using IConnection conn = await cf.CreateConnectionAsync();
+                Baggage.SetBaggage("tenant", "creator");
+                await using IChannel ch = await conn.CreateChannelAsync();
+                await ch.QueueDeclareAsync(queueName, durable: false, exclusive: true, autoDelete: false);
+                var consumer = new AsyncEventingBasicConsumer(ch);
+                var receivedTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                consumer.ReceivedAsync += (_, _) =>
+                {
+                    receivedTcs.TrySetResult(Baggage.GetBaggage("tenant"));
+                    return Task.CompletedTask;
+                };
+                await ch.BasicConsumeAsync(queueName, autoAck: true, consumer: consumer);
+                // No publisher listener, so the message carries no baggage and the extractor resets it.
+                await ch.BasicPublishAsync("", queueName, Encoding.UTF8.GetBytes("hi"));
+                await receivedTcs.Task.WaitAsync(WaitSpan);
+
+                Assert.Null(await receivedTcs.Task);
+                Assert.Equal("creator", Baggage.GetBaggage("tenant"));
+                deliverRecorder.VerifyActivityRecordedOnce();
+            }
+            finally
+            {
+                Baggage.ClearBaggage();
+                DistributedContextPropagator.Current = original;
+            }
+        }
+
 #pragma warning disable CS0618 // pins the process-wide extractor that other test classes replace
         private static void PinDefaultProcessWideOptions() => RabbitMQActivitySource.TracingOptions = new RabbitMQTracingOptions();
 #pragma warning restore CS0618

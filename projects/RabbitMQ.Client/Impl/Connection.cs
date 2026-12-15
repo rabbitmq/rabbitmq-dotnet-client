@@ -288,7 +288,10 @@ namespace RabbitMQ.Client.Impl
                  * to Canceled without ever running MainLoop. MainLoop observes
                  * cancellation via _mainLoopCts instead.
                  */
-                _mainLoopTask = Task.Run(MainLoop);
+                using (ExecutionContextFlow.Suppress())
+                {
+                    _mainLoopTask = Task.Run(MainLoop);
+                }
 
                 cancellationToken.ThrowIfCancellationRequested();
 

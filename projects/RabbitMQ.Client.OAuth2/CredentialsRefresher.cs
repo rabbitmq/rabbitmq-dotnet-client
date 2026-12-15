@@ -71,7 +71,19 @@ namespace RabbitMQ.Client.OAuth2
             _credentialsProvider = credentialsProvider;
             _onRefreshed = onRefreshed;
 
-            _refreshTask = Task.Run(RefreshLoopAsync, _linkedCts.Token);
+            // The loop must not share the creator's AsyncLocal state, such as Activity.Current (#2196).
+            // .NET Framework's SuppressFlow throws when flow is already suppressed.
+            if (ExecutionContext.IsFlowSuppressed())
+            {
+                _refreshTask = Task.Run(RefreshLoopAsync, _linkedCts.Token);
+            }
+            else
+            {
+                using (ExecutionContext.SuppressFlow())
+                {
+                    _refreshTask = Task.Run(RefreshLoopAsync, _linkedCts.Token);
+                }
+            }
 
             CredentialsRefresherEventSource.Log.Started(_credentialsProvider.Name);
         }

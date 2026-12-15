@@ -81,7 +81,10 @@ namespace RabbitMQ.Client.Impl
                         // into it, permanently wedging recovery. Task.Run also uses
                         // TaskScheduler.Default rather than the ambient TaskScheduler.Current
                         // that a bare Task.Start() would capture.
-                        _recoveryTask = Task.Run(RecoverConnectionAsync);
+                        using (ExecutionContextFlow.Suppress())
+                        {
+                            _recoveryTask = Task.Run(RecoverConnectionAsync);
+                        }
                     }
                     else
                     {

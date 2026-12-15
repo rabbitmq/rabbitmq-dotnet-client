@@ -158,5 +158,34 @@ namespace OAuth2Test
             Assert.Null(credentials);
             Assert.Equal(1, callbackCount);
         }
+
+        [Fact]
+        public async Task TheRefreshLoopDoesNotSeeTheCreatorsAsyncLocalValue_GH2196()
+        {
+            var callerValue = new AsyncLocal<string?>();
+            var seenTcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var credentialsProvider = new MockCredentialsProvider(_testOutputHelper, TimeSpan.FromSeconds(30));
+
+            Task cb(Credentials? argCreds, Exception? ex, CancellationToken argToken)
+            {
+                seenTcs.TrySetResult(callerValue.Value);
+                return Task.CompletedTask;
+            }
+
+            // Cancelled rather than disposed: Dispose throws while the loop waits in Task.Delay.
+            using var cts = new CancellationTokenSource();
+            callerValue.Value = "refresher creator";
+            var credentialRefresher = new CredentialsRefresher(credentialsProvider, cb, cts.Token);
+            try
+            {
+                Task seen = seenTcs.Task;
+                Assert.Same(seen, await Task.WhenAny(seen, Task.Delay(TimeSpan.FromSeconds(5))));
+                Assert.Null(await seenTcs.Task);
+            }
+            finally
+            {
+                cts.Cancel();
+            }
+        }
     }
 }
