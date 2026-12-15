@@ -66,6 +66,11 @@ namespace RabbitMQ.Client.Impl
                         new ArgumentException($"No IPv6 address could be resolved for {amqpTcpEndpoint}"));
                 }
             }
+            else if (amqpTcpEndpoint.AddressFamily == AddressFamily.InterNetworkV6 && !Socket.OSSupportsIPv6)
+            {
+                throw new ConnectFailureException($"Connection failed, host {amqpTcpEndpoint}",
+                    new NotSupportedException("IPv6 is not supported on this host"));
+            }
             else if (ShouldTryIPv6(amqpTcpEndpoint))
             {
                 try
@@ -92,8 +97,7 @@ namespace RabbitMQ.Client.Impl
 
         private static bool ShouldTryIPv6(AmqpTcpEndpoint endpoint)
         {
-            return endpoint.AddressFamily == AddressFamily.InterNetworkV6
-                || (Socket.OSSupportsIPv6 && endpoint.AddressFamily != AddressFamily.InterNetwork);
+            return Socket.OSSupportsIPv6 && endpoint.AddressFamily != AddressFamily.InterNetwork;
         }
 
         private static async ValueTask<ITcpClient> ConnectUsingAddressFamilyAsync(IPEndPoint endpoint, Func<AddressFamily, ITcpClient> socketFactory,

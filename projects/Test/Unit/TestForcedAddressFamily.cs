@@ -69,7 +69,10 @@ namespace Test.Unit
             using ITcpClient client = await SocketFactory.OpenAsync(s_bothFamilies, endpoint, IPv6RefusedSocketFactory(families),
                 TimeSpan.FromSeconds(5), CancellationToken.None);
 
-            Assert.Equal(AddressFamily.InterNetwork, families[families.Count - 1]);
+            AddressFamily[] expected = Socket.OSSupportsIPv6
+                ? new[] { AddressFamily.InterNetworkV6, AddressFamily.InterNetwork }
+                : new[] { AddressFamily.InterNetwork };
+            Assert.Equal(expected, families);
         }
 
         private static Func<AddressFamily, ITcpClient> IPv6RefusedSocketFactory(List<AddressFamily> families)
