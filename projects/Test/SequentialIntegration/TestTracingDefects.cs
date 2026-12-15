@@ -621,6 +621,7 @@ namespace Test.SequentialIntegration
                 Activity connectionActivity = Assert.Single(stopped, a => a.OperationName == "connection attempt");
                 // The remaining error signals still reach the span.
                 connectionActivity.IsInError();
+                connectionActivity.HasTag("error.type", typeof(BrokerUnreachableException).FullName);
             }
         }
 

@@ -437,7 +437,7 @@ namespace RabbitMQ.Client
             }
             catch (Exception ex)
             {
-                Logging.ESLog.Error("A tracing context injector threw; the message is published without its trace context.", ex);
+                Logging.ESLog.Error("A tracing context injector threw; the message is published with only the headers it wrote before throwing.", ex);
             }
         }
 
@@ -747,7 +747,7 @@ namespace RabbitMQ.Client
          *
          * AddException is the only allocating signal (it builds an ActivityEvent) and
          * fires even on a PropagationData-sampled span. That is deliberate, not an
-         * oversight: it is left unguarded rather than placed behind IsAllDataRequested
+         * oversight: it is left ungated rather than placed behind IsAllDataRequested
          * because failure paths are not hot, so the allocation never lands on a hot
          * path, and splitting it out would reintroduce the inconsistency above and turn
          * the logs migration below into a three-site edit instead of one.
