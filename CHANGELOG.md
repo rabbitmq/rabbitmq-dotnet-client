@@ -1,5 +1,69 @@
 # Changelog
 
+## [v7.3.1](https://github.com/rabbitmq/rabbitmq-dotnet-client/tree/v7.3.1) (2026-12-15)
+
+[Full Changelog](https://github.com/rabbitmq/rabbitmq-dotnet-client/compare/v7.3.0...v7.3.1)
+
+**Implemented enhancements:**
+
+- Publish to nuget.org with Trusted Publishing instead of a stored API key [\#2159](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2159)
+- Publish RabbitMQ.Client.OpenTelemetry to nuget.org with Trusted Publishing [\#2165](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2165)
+
+**Fixed bugs:**
+
+- A null `CachedString` or `PublicationAddress` leaks a publish `bodyOwner` [\#2101](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2101)
+- `AmqpTcpEndpoint.Clone()` and `CloneWithHostname()` drop `AddressFamily` [\#2127](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2127)
+- Assigning `ConnectionFactory.Endpoint` overwrites `MaxInboundMessageBodySize` [\#2129](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2129)
+- A `null` endpoint from a resolver aborts the connection attempt when tracing records it [\#2132](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2132)
+- Check the symbols we publish, and fix what that check would find [\#2145](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2145)
+- Unbinding with arguments leaves the binding in the recorded topology, so recovery re-creates it [\#2147](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2147)
+- Make the public API checks fail when the PublicAPI files are wrong, for every package [\#2151](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2151)
+- Tracing: stale delivery-span parent after recovery, and size attributes split within one publish [\#2154](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2154)
+- A null `channel` leaks the body owner in the `IChannelExtensions` publish overloads [\#2170](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2170)
+- Assigning `ConnectionFactory.Endpoint` without TLS fixes the port for the TLS setting at that moment [\#2175](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2175)
+- An endpoint with a null `Ssl` and an explicit port leaks a connected socket on each attempt [\#2176](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2176)
+- `WriteDecimal` sends a decimal with a 32-bit mantissa silently wrong instead of throwing [\#2179](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2179)
+- Deleting an exchange keeps the recorded bindings it is the source of, so recovery never completes [\#2180](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2180)
+- Recorded-topology cascades ignore whether a binding destination is a queue or an exchange [\#2181](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2181)
+- Exchange recovery iterates the live record while the exception handler can change it [\#2182](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2182)
+- A decimal header with a scale above 28 closes the consumer connection [\#2188](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2188)
+- An inbound frame size of 2 GiB or more passes the size check as a negative number [\#2189](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2189)
+- A throwing `ActivityListener` callback drops a delivery or loses a fetched message [\#2198](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2198)
+- A `channel.close` arriving after the channel is disposed fails the connection with `KeyNotFoundException` [\#2206](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2206)
+
+**Closed issues:**
+
+- Delete the unused synchronous EventingWrapper<T> and its benchmark [\#2095](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2095)
+- A publish without a body owner holds two copies of a large message [\#2167](https://github.com/rabbitmq/rabbitmq-dotnet-client/issues/2167)
+
+**Merged pull requests:**
+
+- Remove unused synchronous EventingWrapper and its benchmark [\#2164](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2164) ([himanxhugaur](https://github.com/himanxhugaur))
+- Flush between body frames on zero-copy publishes [\#2166](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2166) ([PauloHMattos](https://github.com/PauloHMattos))
+- Bump github/codeql-action from 4.39.3 to 4.39.4 in the github-actions group [\#2168](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2168) ([app/dependabot](https://github.com/app/dependabot))
+- Dispose the body owner when a publish argument is null [\#2169](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2169) ([lukebakken](https://github.com/lukebakken))
+- Keep `AddressFamily` when cloning an `AmqpTcpEndpoint` [\#2171](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2171) ([lukebakken](https://github.com/lukebakken))
+- Keep the TCP attempt span from throwing on a bad endpoint [\#2174](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2174) ([lukebakken](https://github.com/lukebakken))
+- Replace the factory body limit only with one the endpoint was given [\#2178](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2178) ([lukebakken](https://github.com/lukebakken))
+- Compare recorded binding arguments by content [\#2184](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2184) ([lukebakken](https://github.com/lukebakken))
+- Reject a decimal whose mantissa needs 32 bits [\#2185](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2185) ([lukebakken](https://github.com/lukebakken))
+- Close the socket when opening a frame handler fails after the connect [\#2186](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2186) ([lukebakken](https://github.com/lukebakken))
+- Keep an unset port unset when assigning `ConnectionFactory.Endpoint` [\#2193](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2193) ([lukebakken](https://github.com/lukebakken))
+- Fix five tracing defects in extraction and dispatch [\#2194](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2194) ([lukebakken](https://github.com/lukebakken))
+- Synchronize `AsyncDefaultBasicConsumer` state [\#2200](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2200) ([lukebakken](https://github.com/lukebakken))
+- Reject an inbound frame size of 2 GiB or more as malformed [\#2201](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2201) ([lukebakken](https://github.com/lukebakken))
+- Round a decimal header with a scale above 28 instead of closing the connection [\#2202](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2202) ([lukebakken](https://github.com/lukebakken))
+- Recover exchanges by name, reading each record at its turn [\#2203](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2203) ([lukebakken](https://github.com/lukebakken))
+- Make the public API checks fail the build for every package [\#2204](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2204) ([lukebakken](https://github.com/lukebakken))
+- Match recorded-binding cascades on both ends and on destination kind [\#2205](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2205) ([lukebakken](https://github.com/lukebakken))
+- Validate the symbols we publish and build them from LF sources [\#2207](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2207) ([lukebakken](https://github.com/lukebakken))
+- perf: Copy an unowned publish body into pooled 64 KiB chunks [\#2211](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2211) ([PauloHMattos](https://github.com/PauloHMattos))
+- Publish to nuget.org with Trusted Publishing [\#2213](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2213) ([suchitd](https://github.com/suchitd))
+- Bump github/codeql-action from 4.39.4 to 4.39.5 in the github-actions group [\#2214](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2214) ([app/dependabot](https://github.com/app/dependabot))
+- Keep connection open when channel.close arrives after dispose [\#2215](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2215) ([moamen-0](https://github.com/moamen-0))
+- Fix throwing ActivityListener callbacks dropping deliveries and fetches [\#2216](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2216) ([moamen-0](https://github.com/moamen-0))
+- Publish RabbitMQ.Client.OpenTelemetry with Trusted Publishing [\#2219](https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/2219) ([lukebakken](https://github.com/lukebakken))
+
 ## [v7.3.0](https://github.com/rabbitmq/rabbitmq-dotnet-client/tree/v7.3.0) (2026-11-18)
 
 [Full Changelog](https://github.com/rabbitmq/rabbitmq-dotnet-client/compare/v7.2.2...v7.3.0)
