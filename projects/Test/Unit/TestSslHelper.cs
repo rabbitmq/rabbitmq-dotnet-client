@@ -54,10 +54,24 @@ namespace Test.Unit
             Assert.True(inner.Disposed, "the SslStream was left to the finalizer");
         }
 
+        [Fact]
+        public async Task AThrowingDisposeDoesNotReplaceTheHandshakeFailure_GH2191()
+        {
+            var inner = new EofStream { ThrowOnDispose = true };
+
+            Exception e = await Record.ExceptionAsync(() =>
+                SslHelper.TcpUpgradeAsync(inner, new SslOption("localhost", enabled: true), CancellationToken.None));
+
+            Assert.True(inner.Disposed);
+            Assert.NotNull(e);
+            Assert.IsNotType<ObjectDisposedException>(e);
+        }
+
         // Accepts the ClientHello and then reports end of stream, as a peer that hangs up would.
         private sealed class EofStream : Stream
         {
             public bool Disposed { get; private set; }
+            public bool ThrowOnDispose { get; set; }
 
             public override bool CanRead => true;
             public override bool CanSeek => false;
@@ -87,6 +101,10 @@ namespace Test.Unit
             {
                 Disposed = true;
                 base.Dispose(disposing);
+                if (ThrowOnDispose)
+                {
+                    throw new ObjectDisposedException(nameof(EofStream));
+                }
             }
         }
     }

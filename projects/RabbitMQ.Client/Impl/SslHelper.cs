@@ -114,7 +114,15 @@ namespace RabbitMQ.Client.Impl
             catch
             {
                 // The caller never receives the stream, so only this can free its TLS context. #2191.
-                sslStream.Dispose();
+                // A dispose that throws must not replace the handshake failure.
+                try
+                {
+                    sslStream.Dispose();
+                }
+                catch
+                {
+                }
+
                 throw;
             }
 
