@@ -30,6 +30,7 @@
 //---------------------------------------------------------------------------
 
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using RabbitMQ.Client.Events;
@@ -80,18 +81,24 @@ namespace RabbitMQ.Client.ConsumerDispatching
             _reader = workChannel.Reader;
             _writer = workChannel.Writer;
 
+            // Also cleared in case a .NET Framework pool thread still holds another callback's span. #2154.
+            Func<Task> loopStart = () =>
+            {
+                Activity.Current = null;
+                return ProcessChannelAsync();
+            };
             using (Impl.ExecutionContextFlow.Suppress())
             {
                 if (_concurrency == 1)
                 {
-                    _worker = Task.Run(ProcessChannelAsync);
+                    _worker = Task.Run(loopStart);
                 }
                 else
                 {
                     var tasks = new Task[_concurrency];
                     for (int i = 0; i < _concurrency; i++)
                     {
-                        tasks[i] = Task.Run(ProcessChannelAsync);
+                        tasks[i] = Task.Run(loopStart);
                     }
                     _worker = Task.WhenAll(tasks);
                 }

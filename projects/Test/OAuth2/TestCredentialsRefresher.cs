@@ -172,7 +172,7 @@ namespace OAuth2Test
                 return Task.CompletedTask;
             }
 
-            // Cancelled rather than disposed: Dispose throws while the loop waits in Task.Delay.
+            // Cancelled rather than disposed: Dispose throws while the loop waits in Task.Delay. #2231.
             using var cts = new CancellationTokenSource();
             callerValue.Value = "refresher creator";
             var credentialRefresher = new CredentialsRefresher(credentialsProvider, cb, cts.Token);
