@@ -360,6 +360,8 @@ namespace Test.SequentialIntegration
             var resolver = new SwitchableEndpointResolver();
             ConnectionFactory cf = CreateConnectionFactory();
             cf.NetworkRecoveryInterval = TimeSpan.FromMilliseconds(100);
+            // Bounds each attempt if port 1234 drops packets instead of refusing them.
+            cf.RequestedConnectionTimeout = TimeSpan.FromSeconds(5);
             AmqpTcpEndpoint reachable = cf.Endpoint;
             resolver.Endpoints = () => new[] { reachable };
 
