@@ -243,6 +243,9 @@ namespace RabbitMQ.Client.Impl
                     OutgoingFrame bytes = Framing.SerializeToFrames(ref closeOk, (ushort)frame.Channel);
                     await WriteAsync(bytes, cancellationToken)
                         .ConfigureAwait(false);
+                    // The broker holds no channel on this number once it reads the close-ok, and
+                    // the close-ok a reservation waits for will not come if the broker closed instead. #2217.
+                    _sessionManager.ReleaseAwaitingCloseOk(frame.Channel);
                     return;
                 }
 
