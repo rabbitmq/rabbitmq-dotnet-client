@@ -45,6 +45,10 @@ namespace RabbitMQ.Client
     /// <remarks>
     /// Extends the <see cref="IDisposable"/> interface and the <see cref="IAsyncDisposable"/> interface, so that the "using"
     /// statement can be used to scope the lifetime of a channel when appropriate.
+    /// <para>
+    /// To be notified when a channel recovers, cast it to <see cref="IRecoverable"/> and
+    /// subscribe to <see cref="IRecoverable.RecoveryAsync"/>.
+    /// </para>
     /// </remarks>
     public interface IChannel : IAsyncDisposable, IDisposable
     {
