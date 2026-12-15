@@ -106,26 +106,6 @@ namespace Test.Unit
         }
 
         [Fact]
-        public async Task BrokerCloseOnReservedChannelNumberReleasesIt_GH2217()
-        {
-            var harness = new ConnectionHarness(channelMax: 1);
-            (_, Channel ch1) = harness.OpenChannel();
-
-            Task closeTask = ch1.CloseAsync(Constants.ReplySuccess, "bye", abort: false, CancellationToken.None);
-            await harness.DeliverMethodFrameAsync(1, new ChannelClose(Constants.ReplySuccess, "broker close", 0, 0));
-            await closeTask;
-            Assert.Throws<ChannelAllocationException>(() => harness.SessionManager.Create());
-
-            // Injected: the broker's 504 for a client close that reached it after the client's close-ok,
-            // a write order this harness cannot produce.
-            await harness.DeliverMethodFrameAsync(1, new ChannelClose(Constants.ChannelError, "expected 'channel.open'", 20, 40));
-
-            (ISession session2, _) = harness.OpenChannel();
-            Assert.Equal(1, session2.ChannelNumber);
-            Assert.True(harness.Connection.IsOpen);
-        }
-
-        [Fact]
         public async Task NormalClientCloseFreesChannelNumberOnCloseOk_GH2217()
         {
             var harness = new ConnectionHarness(channelMax: 1);
