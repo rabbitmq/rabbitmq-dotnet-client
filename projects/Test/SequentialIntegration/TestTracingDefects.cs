@@ -323,6 +323,31 @@ namespace Test.SequentialIntegration
                 => throw new InvalidOperationException("propagator bug");
         }
 
+        private sealed class ThrowingInjectPropagator : DistributedContextPropagator
+        {
+            private int _injections;
+
+            public int Injections => Volatile.Read(ref _injections);
+
+            public override IReadOnlyCollection<string> Fields { get; } = new[] { "traceparent" };
+
+            public override void Inject(Activity activity, object carrier, PropagatorSetterCallback setter)
+            {
+                Interlocked.Increment(ref _injections);
+                throw new InvalidOperationException("propagator bug");
+            }
+
+            public override void ExtractTraceIdAndState(object carrier, PropagatorGetterCallback getter,
+                out string traceId, out string traceState)
+            {
+                traceId = null;
+                traceState = null;
+            }
+
+            public override IEnumerable<KeyValuePair<string, string>> ExtractBaggage(object carrier, PropagatorGetterCallback getter)
+                => null;
+        }
+
         private sealed class CountingPropagator : DistributedContextPropagator
         {
             private readonly DistributedContextPropagator _inner;
@@ -471,6 +496,27 @@ namespace Test.SequentialIntegration
             }
 
             Assert.Equal(new[] { "request" }, tcpParents);
+        }
+
+        [Fact]
+        public async Task AThrowingInjectorDoesNotFailAPublish_GH2199()
+        {
+            using var publishRecorder = new ActivityRecorder(RabbitMQActivitySource.PublisherSourceName, "publish")
+            { VerifyParent = false };
+            var propagator = new ThrowingInjectPropagator();
+            string queueName = GenerateQueueName();
+            ConnectionFactory cf = CreateConnectionFactory();
+            cf.TracingOptions = new ConnectionTracingOptions { UseRoutingKeyAsOperationName = false, Propagator = propagator };
+            await using IConnection conn = await cf.CreateConnectionAsync();
+            await using IChannel ch = await conn.CreateChannelAsync();
+            await ch.QueueDeclareAsync(queueName, durable: false, exclusive: true, autoDelete: false);
+
+            await ch.BasicPublishAsync("", queueName, Encoding.UTF8.GetBytes("hi"));
+
+            Assert.True(propagator.Injections > 0, "the injector never ran, so this test checks nothing");
+            BasicGetResult fetched = await ch.BasicGetAsync(queueName, autoAck: true);
+            Assert.NotNull(fetched);
+            publishRecorder.VerifyActivityRecordedOnce();
         }
 
         private static ActivityListener CreateThrowingStartListener(bool throwOnSample)

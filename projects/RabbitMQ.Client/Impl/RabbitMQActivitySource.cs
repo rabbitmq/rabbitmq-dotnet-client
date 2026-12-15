@@ -427,6 +427,20 @@ namespace RabbitMQ.Client
             }
         }
 
+        // The injector is application code; a failure to propagate must not fail the publish. #2199.
+        internal static void InjectContext(ResolvedTracingOptions tracing, Activity sendActivity,
+            IDictionary<string, object?> headers)
+        {
+            try
+            {
+                tracing.ContextInjector(sendActivity, headers);
+            }
+            catch (Exception ex)
+            {
+                Logging.ESLog.Error("A tracing context injector threw; the message is published without its trace context.", ex);
+            }
+        }
+
         // Sample and ActivityStarted are application code; .NET does not catch them. A throw
         // must not drop a delivery or lose a fetched message. #2198.
         private static Activity? StartRabbitMQActivity(this ActivitySource source, string name, ActivityKind kind,
