@@ -159,7 +159,56 @@ namespace RabbitMQ.Client
         /// Use <see cref="System.Net.Sockets.AddressFamily.InterNetworkV6" /> to force to IPv6.
         /// Or use <see cref="System.Net.Sockets.AddressFamily.Unknown" /> to attempt both IPv6 and IPv4.
         /// </summary>
+        /// <remarks>
+        /// A factory whose <see cref="AddressFamily"/> was assigned another value, directly or through
+        /// <see cref="Endpoint"/>, uses that value instead.
+        /// </remarks>
         public static System.Net.Sockets.AddressFamily DefaultAddressFamily { get; set; }
+
+        // An int, not a Nullable, so a read cannot tear against a concurrent set.
+        private const int AddressFamilyUnset = int.MinValue;
+        private int _addressFamily = AddressFamilyUnset;
+
+        /// <summary>
+        /// Address family of the endpoints this factory builds: <see cref="Endpoint"/>, and the endpoints
+        /// <see cref="CreateConnectionAsync(IEnumerable{string}, string?, CancellationToken)"/> builds from host names.
+        /// </summary>
+        /// <remarks>
+        /// Until assigned a value other than <see cref="DefaultAddressFamily"/>, this returns
+        /// <see cref="DefaultAddressFamily"/> as it is when read. Assigning an <see cref="Endpoint"/> whose
+        /// <see cref="AmqpTcpEndpoint.AddressFamily"/> was so assigned replaces this value; assigning any
+        /// other endpoint leaves it unchanged.
+        /// <see cref="Endpoint"/> returns a new endpoint on each read, so setting <c>Endpoint.AddressFamily</c>
+        /// has no effect on this factory; set this property instead. Endpoints passed to
+        /// <c>CreateConnectionAsync</c> or returned by an <see cref="IEndpointResolver"/> keep their own.
+        /// </remarks>
+        public System.Net.Sockets.AddressFamily AddressFamily
+        {
+            get
+            {
+                int addressFamily = _addressFamily;
+                return addressFamily == AddressFamilyUnset ? DefaultAddressFamily : (System.Net.Sockets.AddressFamily)addressFamily;
+            }
+            set
+            {
+                // The configuration binder writes back every property it reads, so assigning the
+                // default must not stop the factory following it. #643.
+                if (_addressFamily != AddressFamilyUnset || value != DefaultAddressFamily)
+                {
+                    _addressFamily = (int)value;
+                }
+            }
+        }
+
+        private AmqpTcpEndpoint WithOwnAddressFamily(AmqpTcpEndpoint endpoint)
+        {
+            int addressFamily = _addressFamily;
+            if (addressFamily != AddressFamilyUnset)
+            {
+                endpoint.AddressFamily = (System.Net.Sockets.AddressFamily)addressFamily;
+            }
+            return endpoint;
+        }
 
         /// <summary>
         /// Set to false to disable automatic connection recovery.
@@ -328,7 +377,7 @@ namespace RabbitMQ.Client
         /// </remarks>
         public AmqpTcpEndpoint Endpoint
         {
-            get { return new AmqpTcpEndpoint(HostName, Port, Ssl, MaxInboundMessageBodySize); }
+            get { return WithOwnAddressFamily(new AmqpTcpEndpoint(HostName, Port, Ssl, MaxInboundMessageBodySize)); }
             set
             {
                 // An assigned endpoint never turns the factory's TLS off. GHSA-5wrf-cc49-8x6j.
@@ -341,6 +390,10 @@ namespace RabbitMQ.Client
                 Port = value.PortOrMinusOne;
 
                 HostName = value.HostName;
+                if (value.AddressFamilyIsSet)
+                {
+                    AddressFamily = value.AddressFamily;
+                }
                 // A zero limit rejects every non-empty body, so any endpoint's limit replaces it. #2129.
                 if (value.MaxInboundMessageBodySizeIsSet || MaxInboundMessageBodySize == 0)
                 {
@@ -549,7 +602,7 @@ namespace RabbitMQ.Client
         public Task<IConnection> CreateConnectionAsync(IEnumerable<string> hostnames, string? clientProvidedName,
             CancellationToken cancellationToken = default)
         {
-            List<AmqpTcpEndpoint> endpoints = hostnames.Select(h => new AmqpTcpEndpoint(h, Port, Ssl, MaxInboundMessageBodySize)).ToList();
+            List<AmqpTcpEndpoint> endpoints = hostnames.Select(h => WithOwnAddressFamily(new AmqpTcpEndpoint(h, Port, Ssl, MaxInboundMessageBodySize))).ToList();
             return CreateConnectionAsync(endpoints, clientProvidedName, cancellationToken);
         }
 

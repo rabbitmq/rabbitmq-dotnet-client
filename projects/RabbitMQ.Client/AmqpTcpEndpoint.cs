@@ -147,9 +147,7 @@ namespace RabbitMQ.Client
         public object Clone()
         {
             return new AmqpTcpEndpoint(HostName, _port, Ssl, _maxInboundMessageBodySize, _maxInboundMessageBodySizeIsSet)
-            {
-                AddressFamily = AddressFamily
-            };
+                .WithAddressFamilyOf(this);
         }
 
         /// <summary>
@@ -160,9 +158,7 @@ namespace RabbitMQ.Client
         public AmqpTcpEndpoint CloneWithHostname(string hostname)
         {
             return new AmqpTcpEndpoint(hostname, _port, Ssl, _maxInboundMessageBodySize, _maxInboundMessageBodySizeIsSet)
-            {
-                AddressFamily = AddressFamily
-            };
+                .WithAddressFamilyOf(this);
         }
 
         // Keeps an unset port unset, so the default follows the new TLS setting.
@@ -176,6 +172,16 @@ namespace RabbitMQ.Client
         internal int PortOrMinusOne => _port;
 
         internal bool MaxInboundMessageBodySizeIsSet => _maxInboundMessageBodySizeIsSet;
+
+        // Only a family changed on the endpoint replaces a factory's when the endpoint is assigned to it. #643.
+        internal bool AddressFamilyIsSet => _addressFamilyIsSet;
+
+        private AmqpTcpEndpoint WithAddressFamilyOf(AmqpTcpEndpoint source)
+        {
+            _addressFamily = source._addressFamily;
+            _addressFamilyIsSet = source._addressFamilyIsSet;
+            return this;
+        }
 
         /// <summary>
         /// Retrieve or set the hostname of this <see cref="AmqpTcpEndpoint"/>.
@@ -216,7 +222,19 @@ namespace RabbitMQ.Client
         /// Use <see cref="System.Net.Sockets.AddressFamily.InterNetworkV6" /> to force to IPv6.
         /// Or use <see cref="System.Net.Sockets.AddressFamily.Unknown" /> to attempt both IPv6 and IPv4.
         /// </summary>
-        public System.Net.Sockets.AddressFamily AddressFamily { get; set; } = ConnectionFactory.DefaultAddressFamily;
+        public System.Net.Sockets.AddressFamily AddressFamily
+        {
+            get => _addressFamily;
+            set
+            {
+                // As in ConnectionFactory.AddressFamily: the binder writes back the value it read. #643.
+                _addressFamilyIsSet |= value != _addressFamily;
+                _addressFamily = value;
+            }
+        }
+
+        private System.Net.Sockets.AddressFamily _addressFamily = ConnectionFactory.DefaultAddressFamily;
+        private bool _addressFamilyIsSet;
 
         /// <summary>
         /// Retrieve the TLS options for this AmqpTcpEndpoint. If not set, null is returned.
