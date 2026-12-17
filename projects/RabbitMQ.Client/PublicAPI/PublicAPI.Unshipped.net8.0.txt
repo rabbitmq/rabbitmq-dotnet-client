@@ -1,0 +1,2 @@
+RabbitMQ.Client.ConnectionFactory.AddressFamily.get -> System.Net.Sockets.AddressFamily
+RabbitMQ.Client.ConnectionFactory.AddressFamily.set -> void
