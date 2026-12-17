@@ -439,7 +439,7 @@ namespace RabbitMQ.Client.Impl
         private async ValueTask<bool> TryRecoverConnectionDelegateAsync(CancellationToken cancellationToken)
         {
             Connection? maybeNewInnerConnection = null;
-            using Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(true);
+            Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(true);
             try
             {
                 Connection defunctConnection = _innerConnection;
@@ -474,6 +474,10 @@ namespace RabbitMQ.Client.Impl
                 }
 
                 maybeNewInnerConnection?.Dispose();
+            }
+            finally
+            {
+                RabbitMQActivitySource.SafeDispose(connectionActivity);
             }
 
             return false;

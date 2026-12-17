@@ -427,6 +427,20 @@ namespace RabbitMQ.Client
             }
         }
 
+        // The injector is application code; a failure to propagate must not fail the publish. #2199.
+        internal static void InjectContext(ResolvedTracingOptions tracing, Activity sendActivity,
+            IDictionary<string, object?> headers)
+        {
+            try
+            {
+                tracing.ContextInjector(sendActivity, headers);
+            }
+            catch (Exception ex)
+            {
+                Logging.ESLog.Error("A tracing context injector threw; the message is published with only the headers it wrote before throwing.", ex);
+            }
+        }
+
         // Sample and ActivityStarted are application code; .NET does not catch them. A throw
         // must not drop a delivery or lose a fetched message. #2198.
         private static Activity? StartRabbitMQActivity(this ActivitySource source, string name, ActivityKind kind,
@@ -485,9 +499,9 @@ namespace RabbitMQ.Client
             }
         }
 
-        // ActivityStopped is application code; .NET does not catch it. A throw must not lose a
-        // fetch result or leave the span as Activity.Current for later deliveries. #2198.
-        // Its callers run where nothing was current before the span, so clearing is restoring.
+        // ActivityStopped is application code; .NET does not catch it. A throw must not fail an
+        // operation that succeeded or leave the span as Activity.Current. #2198, #2218.
+        // Parent is the span Current at start, or null under a remote parent (deliver and fetch only).
         internal static void SafeDispose(Activity? activity)
         {
             if (activity is null)
@@ -504,7 +518,7 @@ namespace RabbitMQ.Client
                 Logging.ESLog.Error("An ActivityListener callback threw while stopping a RabbitMQ span.", ex);
             }
 
-            RestoreCurrentIf(activity, null);
+            RestoreCurrentIf(activity, activity.Parent);
         }
 
         private static void PopulateMessagingTags(string operationType, string operationName, string routingKey,
@@ -733,7 +747,7 @@ namespace RabbitMQ.Client
          *
          * AddException is the only allocating signal (it builds an ActivityEvent) and
          * fires even on a PropagationData-sampled span. That is deliberate, not an
-         * oversight: it is left unguarded rather than placed behind IsAllDataRequested
+         * oversight: it is left ungated rather than placed behind IsAllDataRequested
          * because failure paths are not hot, so the allocation never lands on a hot
          * path, and splitting it out would reintroduce the inconsistency above and turn
          * the logs migration below into a three-site edit instead of one.
@@ -752,7 +766,16 @@ namespace RabbitMQ.Client
                 return;
             }
 
-            activity.AddException(exception);
+            try
+            {
+                // Runs ActivityListener.ExceptionRecorder, which .NET does not catch; it must not replace exception. #2218.
+                activity.AddException(exception);
+            }
+            catch (Exception ex)
+            {
+                Logging.ESLog.Error("An ActivityListener callback threw while recording an exception on a RabbitMQ span.", ex);
+            }
+
             activity.SetStatus(ActivityStatusCode.Error, exception.Message);
             activity.SetTag(ErrorType, exception.GetType().FullName);
         }

@@ -634,7 +634,7 @@ namespace RabbitMQ.Client
             SslOption? factorySsl = Ssl?.Clone();
             endpointResolver = new TlsEndpointResolver(endpointResolver, factorySsl is { Enabled: true } ? factorySsl : null);
 
-            using Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(false);
+            Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(false);
             try
             {
                 if (AutomaticRecoveryEnabled)
@@ -677,6 +677,10 @@ namespace RabbitMQ.Client
                 var brokerUnreachableException = new BrokerUnreachableException(ex);
                 connectionActivity.SetActivityError(brokerUnreachableException);
                 throw brokerUnreachableException;
+            }
+            finally
+            {
+                RabbitMQActivitySource.SafeDispose(connectionActivity);
             }
         }
 

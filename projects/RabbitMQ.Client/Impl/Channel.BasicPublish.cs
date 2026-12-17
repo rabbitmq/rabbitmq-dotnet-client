@@ -270,7 +270,7 @@ namespace RabbitMQ.Client.Impl
                     {
                         // Dispose here, not via `using`, so the span outlives the
                         // confirmation await above whose catch may record on it.
-                        sendActivity?.Dispose();
+                        RabbitMQActivitySource.SafeDispose(sendActivity);
                     }
                 }
             }
@@ -427,7 +427,7 @@ namespace RabbitMQ.Client.Impl
                     {
                         // Dispose here, not via `using`, so the span outlives the
                         // confirmation await above whose catch may record on it.
-                        sendActivity?.Dispose();
+                        RabbitMQActivitySource.SafeDispose(sendActivity);
                     }
                 }
             }
@@ -498,7 +498,7 @@ namespace RabbitMQ.Client.Impl
                     // Inject the ActivityContext into the message headers to propagate trace context to the receiving service.
                     // Resolved once by the caller: two resolves could give one span its name from one
                     // configuration and its propagated context from another.
-                    tracing.ContextInjector(sendActivity, headers);
+                    RabbitMQActivitySource.InjectContext(tracing, sendActivity, headers);
                 }
             }
 
