@@ -470,6 +470,14 @@ namespace RabbitMQ.Client
         /// the scheme sets <see cref="SslOption.Enabled"/>, and the host sets <see cref="SslOption.ServerName"/>
         /// unless one was set before. A reference to the previous <see cref="SslOption"/> no longer affects
         /// this factory, so configure <see cref="Ssl"/> through this property after assigning the URI.
+        /// <para>
+        /// As the AMQP URI specification requires, a URI without a port sets <see cref="Port"/> to its
+        /// scheme's default, 5672 for <c>amqp</c> and 5671 for <c>amqps</c>. A later change to
+        /// <see cref="Ssl"/> does not change the port, so set <see cref="Port"/> as well when enabling or
+        /// disabling TLS after assigning the URI. Microsoft.Extensions.Configuration.Binder assigns this
+        /// property after <see cref="Port"/>, so when a configuration sets <c>Uri</c>, put the port in the
+        /// URI; a separate <c>Port</c> setting is overwritten.
+        /// </para>
         /// </remarks>
         /// <exception cref="InvalidOperationException">
         /// The URI uses the <c>amqp</c> scheme and <see cref="Ssl"/> enables TLS. To connect without TLS,
