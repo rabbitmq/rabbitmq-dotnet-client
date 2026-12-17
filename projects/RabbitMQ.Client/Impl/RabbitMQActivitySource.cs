@@ -209,7 +209,7 @@ namespace RabbitMQ.Client
          * publish operations: gating on the library as a whole would leave the
          * "connection attempt" span carrying messaging.message.envelope.size from
          * the handshake frames. Connection spans get their network tags from the
-         * direct SetNetworkTags calls at the three connection call sites.
+         * direct SetNetworkTags call in Connection.CreateUnopenedAsync.
          */
         private static bool IsPublisherActivity(Activity? activity)
         {

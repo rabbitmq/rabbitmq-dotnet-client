@@ -30,7 +30,10 @@
 //---------------------------------------------------------------------------
 
 using System;
+using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Net.Sockets;
 using System.Threading.Tasks;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
@@ -390,6 +393,96 @@ namespace Test.Integration
             }
 
             await conn.CloseAsync();
+        }
+
+        [Fact]
+        public async Task ARecoveryAttemptThatFailsBeforeOpeningClosesItsFrameHandler_GH2177()
+        {
+            // GetStream runs once per frame handler, so this skips sockets whose connect failed.
+            var sockets = new ConcurrentQueue<CloseRecordingTcpClient>();
+            ConnectionFactory cf = CreateConnectionFactory();
+            cf.AutomaticRecoveryEnabled = true;
+            cf.NetworkRecoveryInterval = RecoveryInterval;
+            var clientProperties = new FailingClientProperties(cf.ClientProperties);
+            cf.ClientProperties = clientProperties;
+            cf.SocketFactory = family => new CloseRecordingTcpClient(new Socket(family, SocketType.Stream, ProtocolType.Tcp), sockets);
+
+            var recoveryError = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using IConnection conn = await cf.CreateConnectionAsync();
+            conn.ConnectionRecoveryErrorAsync += (_, ea) =>
+            {
+                recoveryError.TrySetResult(ea.Exception is InvalidOperationException);
+                return Task.CompletedTask;
+            };
+
+            // The recovery attempt's Connection constructor copies these, so it throws after its frame handler is created.
+            clientProperties.Fail = true;
+            await CloseConnectionAsync(conn);
+
+            Assert.True(await Task.WhenAny(recoveryError.Task, Task.Delay(WaitSpan)) == recoveryError.Task,
+                "no recovery attempt failed");
+            Assert.True(await recoveryError.Task);
+            CloseRecordingTcpClient[] opened = sockets.ToArray();
+            Assert.True(opened.Length >= 2);
+            Assert.True(opened[1].Closed, "the failed recovery attempt left its socket open");
+        }
+
+        private sealed class CloseRecordingTcpClient : TcpClientAdapter
+        {
+            private readonly ConcurrentQueue<CloseRecordingTcpClient> _frameHandlerSockets;
+            private volatile bool _closed;
+
+            public CloseRecordingTcpClient(Socket socket, ConcurrentQueue<CloseRecordingTcpClient> frameHandlerSockets) : base(socket)
+            {
+                _frameHandlerSockets = frameHandlerSockets;
+            }
+
+            public bool Closed => _closed;
+
+            public override NetworkStream GetStream()
+            {
+                _frameHandlerSockets.Enqueue(this);
+                return base.GetStream();
+            }
+
+            public override void Close()
+            {
+                _closed = true;
+                base.Close();
+            }
+        }
+
+        private sealed class FailingClientProperties : IDictionary<string, object>
+        {
+            private readonly Dictionary<string, object> _inner;
+
+            public FailingClientProperties(IDictionary<string, object> source)
+            {
+                _inner = new Dictionary<string, object>(source);
+            }
+
+            public volatile bool Fail;
+
+            private Dictionary<string, object> Inner =>
+                Fail ? throw new InvalidOperationException("client properties unavailable") : _inner;
+
+            public object this[string key] { get => Inner[key]; set => Inner[key] = value; }
+            public ICollection<string> Keys => Inner.Keys;
+            public ICollection<object> Values => Inner.Values;
+            public int Count => Inner.Count;
+            public bool IsReadOnly => false;
+            public void Add(string key, object value) => Inner.Add(key, value);
+            public void Add(KeyValuePair<string, object> item) => ((ICollection<KeyValuePair<string, object>>)Inner).Add(item);
+            public void Clear() => Inner.Clear();
+            public bool Contains(KeyValuePair<string, object> item) => ((ICollection<KeyValuePair<string, object>>)Inner).Contains(item);
+            public bool ContainsKey(string key) => Inner.ContainsKey(key);
+            public void CopyTo(KeyValuePair<string, object>[] array, int arrayIndex) =>
+                ((ICollection<KeyValuePair<string, object>>)Inner).CopyTo(array, arrayIndex);
+            public IEnumerator<KeyValuePair<string, object>> GetEnumerator() => Inner.GetEnumerator();
+            public bool Remove(string key) => Inner.Remove(key);
+            public bool Remove(KeyValuePair<string, object> item) => ((ICollection<KeyValuePair<string, object>>)Inner).Remove(item);
+            public bool TryGetValue(string key, out object value) => Inner.TryGetValue(key, out value);
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         }
     }
 }

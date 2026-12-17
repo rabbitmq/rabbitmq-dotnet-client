@@ -445,8 +445,8 @@ namespace RabbitMQ.Client.Impl
                 Connection defunctConnection = _innerConnection;
                 IFrameHandler fh = await _endpoints.SelectOneAsync(_config.FrameHandlerFactoryAsync, cancellationToken)
                     .ConfigureAwait(false);
-                connectionActivity?.SetNetworkTags(fh);
-                maybeNewInnerConnection = new Connection(_config, fh);
+                maybeNewInnerConnection = await Connection.CreateUnopenedAsync(_config, fh, connectionActivity)
+                    .ConfigureAwait(false);
 
                 await maybeNewInnerConnection.OpenAsync(cancellationToken)
                     .ConfigureAwait(false);

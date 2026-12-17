@@ -95,8 +95,8 @@ namespace RabbitMQ.Client.Impl
         {
             IFrameHandler fh = await endpoints.SelectOneAsync(config.FrameHandlerFactoryAsync, cancellationToken)
                 .ConfigureAwait(false);
-            connectionActivity?.SetNetworkTags(fh);
-            Connection innerConnection = new(config, fh);
+            Connection innerConnection = await Connection.CreateUnopenedAsync(config, fh, connectionActivity)
+                .ConfigureAwait(false);
             AutorecoveringConnection connection = new(config, endpoints, innerConnection);
             try
             {

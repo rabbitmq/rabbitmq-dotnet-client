@@ -31,6 +31,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -94,6 +95,36 @@ namespace RabbitMQ.Client.Impl
 
             Task onExceptionAsync(Exception exception, string context, CancellationToken cancellationToken) =>
                 OnCallbackExceptionAsync(CallbackExceptionEventArgs.Build(exception, context, cancellationToken));
+        }
+
+        // Nothing owns the frame handler until OpenAsync starts, which closes it on failure. #2177.
+        internal static async ValueTask<Connection> CreateUnopenedAsync(ConnectionConfig config, IFrameHandler frameHandler,
+            Activity? connectionActivity)
+        {
+            try
+            {
+                connectionActivity?.SetNetworkTags(frameHandler);
+                return new Connection(config, frameHandler);
+            }
+            catch
+            {
+                await CloseUnownedFrameHandlerAsync(frameHandler)
+                    .ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        // A close that throws must not replace the failure that led to it.
+        internal static async ValueTask CloseUnownedFrameHandlerAsync(IFrameHandler frameHandler)
+        {
+            try
+            {
+                await frameHandler.CloseAsync(CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+            }
         }
 
         public Guid Id => _id;

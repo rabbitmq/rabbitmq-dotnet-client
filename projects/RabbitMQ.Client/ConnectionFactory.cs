@@ -656,8 +656,8 @@ namespace RabbitMQ.Client
 
                     IFrameHandler frameHandler = await endpointResolver.SelectOneAsync(CreateFrameHandlerAsync, cancellationToken)
                         .ConfigureAwait(false);
-                    connectionActivity?.SetNetworkTags(frameHandler);
-                    var c = new Connection(config, frameHandler);
+                    Connection c = await Connection.CreateUnopenedAsync(config, frameHandler, connectionActivity)
+                        .ConfigureAwait(false);
                     return await c.OpenAsync(cancellationToken)
                         .ConfigureAwait(false);
                 }
@@ -712,7 +712,16 @@ namespace RabbitMQ.Client
             cancellationToken.ThrowIfCancellationRequested();
             SocketFrameHandler frameHandler = await SocketFrameHandler.CreateAsync(endpoint, SocketFactory, RequestedConnectionTimeout, cancellationToken)
                 .ConfigureAwait(false);
-            return ConfigureFrameHandler(frameHandler);
+            try
+            {
+                return ConfigureFrameHandler(frameHandler);
+            }
+            catch
+            {
+                await Connection.CloseUnownedFrameHandlerAsync(frameHandler)
+                    .ConfigureAwait(false);
+                throw;
+            }
         }
 
         private IFrameHandler ConfigureFrameHandler(IFrameHandler fh)

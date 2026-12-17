@@ -55,6 +55,26 @@ namespace Test.Unit
                 cf => cf.SocketFactory = family => new ThrowingGetStreamTcpClient(new Socket(family, SocketType.Stream, ProtocolType.Tcp)),
                 port => new AmqpTcpEndpoint(IPAddress.Loopback.ToString(), port));
 
+        [Fact]
+        public Task AnInvalidHeartbeatClosesTheFrameHandler_GH2177()
+            => AssertTheConnectedSocketIsClosedAsync(
+                // Socket.ReceiveTimeout rejects it after the frame handler is created.
+                cf => cf.RequestedHeartbeat = TimeSpan.FromSeconds(-1),
+                port => new AmqpTcpEndpoint(IPAddress.Loopback.ToString(), port));
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public Task AFailureBuildingTheConnectionClosesTheFrameHandler_GH2177(bool automaticRecoveryEnabled)
+            => AssertTheConnectedSocketIsClosedAsync(
+                cf =>
+                {
+                    cf.AutomaticRecoveryEnabled = automaticRecoveryEnabled;
+                    // The Connection constructor copies them, so this throws ArgumentNullException there.
+                    cf.ClientProperties = null!;
+                },
+                port => new AmqpTcpEndpoint(IPAddress.Loopback.ToString(), port));
+
         private static async Task AssertTheConnectedSocketIsClosedAsync(Action<ConnectionFactory> configure, Func<int, AmqpTcpEndpoint> endpoint)
         {
             var listener = new TcpListener(IPAddress.Loopback, 0);
