@@ -50,6 +50,13 @@ namespace RabbitMQ.Client.Impl
 #endif
             ).ConfigureAwait(false);
 
+            return await OpenAsync(ipAddresses, amqpTcpEndpoint, socketFactory, connectionTimeout, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        internal static async Task<ITcpClient> OpenAsync(IPAddress[] ipAddresses, AmqpTcpEndpoint amqpTcpEndpoint,
+            Func<AddressFamily, ITcpClient> socketFactory, TimeSpan connectionTimeout, CancellationToken cancellationToken)
+        {
             IPAddress? ipv6 = TcpClientAdapter.GetMatchingHost(ipAddresses, AddressFamily.InterNetworkV6);
             if (ipv6 == default(IPAddress))
             {
@@ -59,6 +66,11 @@ namespace RabbitMQ.Client.Impl
                         new ArgumentException($"No IPv6 address could be resolved for {amqpTcpEndpoint}"));
                 }
             }
+            else if (amqpTcpEndpoint.AddressFamily == AddressFamily.InterNetworkV6 && !Socket.OSSupportsIPv6)
+            {
+                throw new ConnectFailureException($"Connection failed, host {amqpTcpEndpoint}",
+                    new NotSupportedException("IPv6 is not supported on this host"));
+            }
             else if (ShouldTryIPv6(amqpTcpEndpoint))
             {
                 try
@@ -66,7 +78,7 @@ namespace RabbitMQ.Client.Impl
                     return await ConnectUsingAddressFamilyAsync(new IPEndPoint(ipv6, amqpTcpEndpoint.Port), socketFactory,
                             AddressFamily.InterNetworkV6, connectionTimeout, cancellationToken).ConfigureAwait(false);
                 }
-                catch (ConnectFailureException)
+                catch (ConnectFailureException) when (amqpTcpEndpoint.AddressFamily != AddressFamily.InterNetworkV6)
                 {
                     // We resolved to a ipv6 address and tried it but it still didn't connect, try IPv4
                 }
