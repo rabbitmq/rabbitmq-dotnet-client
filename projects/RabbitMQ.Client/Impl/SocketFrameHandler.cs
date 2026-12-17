@@ -202,7 +202,11 @@ namespace RabbitMQ.Client.Impl
                 }
 
                 SocketFrameHandler socketFrameHandler = new(amqpTcpEndpoint, socket, stream);
-                socketFrameHandler._writerTask = Task.Run(socketFrameHandler.WriteLoopAsync, cancellationToken);
+                // Keeps the creator's context, and the spans in it, from living as long as the connection.
+                using (ExecutionContextFlow.Suppress())
+                {
+                    socketFrameHandler._writerTask = Task.Run(socketFrameHandler.WriteLoopAsync, cancellationToken);
+                }
                 return socketFrameHandler;
             }
             catch

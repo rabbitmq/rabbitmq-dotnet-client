@@ -81,25 +81,27 @@ namespace RabbitMQ.Client.ConsumerDispatching
             _reader = workChannel.Reader;
             _writer = workChannel.Writer;
 
-            // Cleared inside the task: a delivery span must not become a child of the channel creator's span,
-            // and the creator's own flow keeps its activity, which may already have stopped. #2154.
+            // Also cleared in case a .NET Framework pool thread still holds another callback's span. #2154.
             Func<Task> loopStart = () =>
             {
                 Activity.Current = null;
                 return ProcessChannelAsync();
             };
-            if (_concurrency == 1)
+            using (Impl.ExecutionContextFlow.Suppress())
             {
-                _worker = Task.Run(loopStart);
-            }
-            else
-            {
-                var tasks = new Task[_concurrency];
-                for (int i = 0; i < _concurrency; i++)
+                if (_concurrency == 1)
                 {
-                    tasks[i] = Task.Run(loopStart);
+                    _worker = Task.Run(loopStart);
                 }
-                _worker = Task.WhenAll(tasks);
+                else
+                {
+                    var tasks = new Task[_concurrency];
+                    for (int i = 0; i < _concurrency; i++)
+                    {
+                        tasks[i] = Task.Run(loopStart);
+                    }
+                    _worker = Task.WhenAll(tasks);
+                }
             }
         }
 

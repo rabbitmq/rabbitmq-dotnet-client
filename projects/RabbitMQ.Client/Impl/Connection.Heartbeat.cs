@@ -64,8 +64,11 @@ namespace RabbitMQ.Client.Impl
         {
             if (Heartbeat != TimeSpan.Zero)
             {
-                _heartbeatWriteTimer ??= new Timer(HeartbeatWriteTimerCallback, null, 200, Timeout.Infinite);
-                _heartbeatReadTimer ??= new Timer(HeartbeatReadTimerCallback, null, 300, Timeout.Infinite);
+                using (ExecutionContextFlow.Suppress())
+                {
+                    _heartbeatWriteTimer ??= new Timer(HeartbeatWriteTimerCallback, null, 200, Timeout.Infinite);
+                    _heartbeatReadTimer ??= new Timer(HeartbeatReadTimerCallback, null, 300, Timeout.Infinite);
+                }
             }
         }
 

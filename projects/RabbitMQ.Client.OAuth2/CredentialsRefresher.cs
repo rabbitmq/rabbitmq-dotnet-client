@@ -71,7 +71,11 @@ namespace RabbitMQ.Client.OAuth2
             _credentialsProvider = credentialsProvider;
             _onRefreshed = onRefreshed;
 
-            _refreshTask = Task.Run(RefreshLoopAsync, _linkedCts.Token);
+            // A copy of RabbitMQ.Client's internal ExecutionContextFlow.Suppress (#2196).
+            using (ExecutionContext.IsFlowSuppressed() ? (AsyncFlowControl?)null : ExecutionContext.SuppressFlow())
+            {
+                _refreshTask = Task.Run(RefreshLoopAsync, _linkedCts.Token);
+            }
 
             CredentialsRefresherEventSource.Log.Started(_credentialsProvider.Name);
         }
