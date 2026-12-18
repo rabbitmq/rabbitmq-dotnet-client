@@ -136,6 +136,7 @@ changing that area.
 - `docs/internal/channel-state-across-recovery.md` - what recovery transplants onto the
   new inner channel and what it silently drops, including `CurrentQueue` (#2031), and
   why a consumer tag already in use is rejected before it reaches the broker (#2080).
+- `docs/internal/library-simplification.md` - the open 7.4.0 and 8.0 options for a simpler library.
 
 ## Codebase map
 
