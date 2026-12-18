@@ -383,7 +383,11 @@ namespace RabbitMQ.Client.Impl
                     return true;
                 }
 
-                ESLog.Warn("Connection delegate was manually closed. Aborted recovery.");
+                // A failed reconnect also returns false and has already logged its error. #2223.
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    ESLog.Warn("Connection delegate was manually closed. Aborted recovery.");
+                }
             }
             catch (Exception e)
             {

@@ -30,12 +30,16 @@
 //---------------------------------------------------------------------------
 
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics.Tracing;
 using System.Threading;
 using System.Threading.Tasks;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Framing;
 using RabbitMQ.Client.Impl;
+using RabbitMQ.Client.Logging;
 using Xunit;
 using Xunit.Abstractions;
 using QueueDeclareOk = RabbitMQ.Client.QueueDeclareOk;
@@ -345,6 +349,100 @@ namespace Test.SequentialIntegration
             await BlockAndPublishAsync();
             await UnblockAsync();
             await WaitAsync(tcs, "connection unblocked");
+        }
+
+        private const string AbortedRecoveryWarning = "Connection delegate was manually closed. Aborted recovery.";
+
+        [Fact]
+        public async Task FailedReconnectDoesNotLogAbortedRecoveryWarning_GH2223()
+        {
+            using var warnings = new WarningListener();
+            var resolver = new SwitchableEndpointResolver();
+            ConnectionFactory cf = CreateConnectionFactory();
+            cf.NetworkRecoveryInterval = TimeSpan.FromMilliseconds(100);
+            // Bounds each attempt if port 1234 drops packets instead of refusing them.
+            cf.RequestedConnectionTimeout = TimeSpan.FromSeconds(5);
+            AmqpTcpEndpoint reachable = cf.Endpoint;
+            resolver.Endpoints = () => new[] { reachable };
+
+            await using (IConnection conn = await cf.CreateConnectionAsync(resolver, cf.ClientProvidedName))
+            {
+                int failures = 0;
+                var twoFailuresTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                conn.ConnectionRecoveryErrorAsync += (_, _) =>
+                {
+                    if (Interlocked.Increment(ref failures) >= 2)
+                    {
+                        twoFailuresTcs.TrySetResult(true);
+                    }
+                    return Task.CompletedTask;
+                };
+
+                resolver.Endpoints = () => new[] { new AmqpTcpEndpoint(reachable.HostName, 1234) };
+                await CloseConnectionAsync(conn);
+                await WaitAsync(twoFailuresTcs, "two failed reconnect attempts");
+
+                // Snapshot before CloseAsync, which may land mid-attempt and log the warning legitimately.
+                Assert.DoesNotContain(AbortedRecoveryWarning, warnings.Messages.ToArray());
+                await conn.CloseAsync();
+            }
+        }
+
+        [Fact]
+        public async Task CloseDuringReconnectLogsAbortedRecoveryWarning_GH2223()
+        {
+            using var warnings = new WarningListener();
+            var resolver = new SwitchableEndpointResolver();
+            ConnectionFactory cf = CreateConnectionFactory();
+            cf.NetworkRecoveryInterval = TimeSpan.FromMilliseconds(100);
+            AmqpTcpEndpoint reachable = cf.Endpoint;
+            resolver.Endpoints = () => new[] { reachable };
+
+            await using (IConnection conn = await cf.CreateConnectionAsync(resolver, cf.ClientProvidedName))
+            {
+                var reconnectingTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var release = new ManualResetEventSlim();
+                IEnumerable<AmqpTcpEndpoint> Gated()
+                {
+                    reconnectingTcs.TrySetResult(true);
+                    release.Wait(WaitSpan);
+                    yield return reachable;
+                }
+                resolver.Endpoints = Gated;
+
+                await CloseConnectionAsync(conn);
+                await WaitAsync(reconnectingTcs, "reconnect attempt started");
+
+                // CloseAsync cancels the recovery token before its first await.
+                Task closeTask = conn.CloseAsync();
+                release.Set();
+                await closeTask;
+
+                Assert.Contains(AbortedRecoveryWarning, warnings.Messages.ToArray());
+            }
+        }
+
+        private sealed class SwitchableEndpointResolver : IEndpointResolver
+        {
+            public volatile Func<IEnumerable<AmqpTcpEndpoint>> Endpoints;
+
+            public IEnumerable<AmqpTcpEndpoint> All() => Endpoints();
+        }
+
+        private sealed class WarningListener : EventListener
+        {
+            public readonly ConcurrentQueue<string> Messages = new();
+
+            public WarningListener() => EnableEvents(RabbitMqClientEventSource.Log, EventLevel.Warning);
+
+            protected override void OnEventWritten(EventWrittenEventArgs eventData)
+            {
+                if (eventData.Level == EventLevel.Warning && eventData.Payload?.Count > 0
+                    && eventData.Payload[0] is string message)
+                {
+                    Messages.Enqueue(message);
+                }
+            }
         }
     }
 }
