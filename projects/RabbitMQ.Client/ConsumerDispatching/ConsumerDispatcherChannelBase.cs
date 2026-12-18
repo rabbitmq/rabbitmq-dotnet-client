@@ -275,7 +275,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                     }
                     if (foundUnexpectedException)
                     {
-                        ESLog.Warn("consumer dispatcher task had unexpected exceptions (async)");
+                        ESLog.Warn($"consumer dispatcher task had unexpected exceptions (async): {aexf}");
                     }
                 }
                 catch (OperationCanceledException)

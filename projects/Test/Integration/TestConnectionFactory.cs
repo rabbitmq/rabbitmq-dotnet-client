@@ -32,11 +32,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Net.Sockets;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
+using RabbitMQ.Client.Impl;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -504,6 +507,25 @@ namespace Test.Integration
                 Assert.True(conn.ClientProvidedName.Length <= InternalConstants.DefaultRabbitMqMaxClientProvideNameLength);
                 Assert.Contains(conn.ClientProvidedName, cpn);
             }
+        }
+
+        [Fact]
+        public async Task UnnamedAndSameNamedConnectionsGetDistinctLogPrefixes_GH2238()
+        {
+            var unnamed = new ConnectionFactory { AutomaticRecoveryEnabled = true };
+            ConnectionFactory named = CreateConnectionFactory();
+            await using IConnection unnamed1 = await unnamed.CreateConnectionAsync();
+            await using IConnection unnamed2 = await unnamed.CreateConnectionAsync();
+            await using IConnection named1 = await named.CreateConnectionAsync();
+            await using IConnection named2 = await named.CreateConnectionAsync();
+
+            string[] prefixes = new[] { unnamed1, unnamed2, named1, named2 }
+                .Select(c => ((AutorecoveringConnection)c).LogPrefix).ToArray();
+            Assert.Matches(@"^\[#\d+\] $", prefixes[0]);
+            Assert.Matches(@"^\[#\d+\] $", prefixes[1]);
+            Assert.Matches($@"^\[{Regex.Escape(named.ClientProvidedName)}#\d+\] $", prefixes[2]);
+            Assert.Matches($@"^\[{Regex.Escape(named.ClientProvidedName)}#\d+\] $", prefixes[3]);
+            Assert.Equal(4, prefixes.Distinct().Count());
         }
     }
 }

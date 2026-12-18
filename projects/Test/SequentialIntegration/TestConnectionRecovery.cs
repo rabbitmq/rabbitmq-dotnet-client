@@ -383,7 +383,7 @@ namespace Test.SequentialIntegration
                 await WaitAsync(twoFailuresTcs, "two failed reconnect attempts");
 
                 // Snapshot before CloseAsync, which may land mid-attempt and log the warning legitimately.
-                Assert.DoesNotContain(AbortedRecoveryWarning, warnings.Messages.ToArray());
+                Assert.DoesNotContain(((AutorecoveringConnection)conn).LogPrefix + AbortedRecoveryWarning, warnings.Messages.ToArray());
                 await conn.CloseAsync();
             }
         }
@@ -418,7 +418,7 @@ namespace Test.SequentialIntegration
                 release.Set();
                 await closeTask;
 
-                Assert.Contains(AbortedRecoveryWarning, warnings.Messages.ToArray());
+                Assert.Contains(((AutorecoveringConnection)conn).LogPrefix + AbortedRecoveryWarning, warnings.Messages.ToArray());
             }
         }
 

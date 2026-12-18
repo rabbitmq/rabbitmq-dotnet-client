@@ -161,7 +161,7 @@ namespace RabbitMQ.Client.Impl
                 }
                 catch (Exception e)
                 {
-                    ESLog.Error("Main recovery loop threw unexpected exception.", e);
+                    ESLog.Error($"{LogPrefix}Main recovery loop threw unexpected exception.", e);
                 }
                 finally
                 {
@@ -229,7 +229,7 @@ namespace RabbitMQ.Client.Impl
                 {
                     if (timeoutTokenSource.Token.IsCancellationRequested)
                     {
-                        ESLog.Warn("Timeout while trying to stop background AutorecoveringConnection recovery loop.");
+                        ESLog.Warn($"{LogPrefix}Timeout while trying to stop background AutorecoveringConnection recovery loop.");
                     }
                     else if (cancellationToken.IsCancellationRequested)
                     {
@@ -258,10 +258,10 @@ namespace RabbitMQ.Client.Impl
          * a handler has no way to say it handled the failure. See
          * docs/internal/topology-recovery-exception-handling.md.
          */
-        private static void HandleTopologyRecoveryException(TopologyRecoveryException e,
+        private void HandleTopologyRecoveryException(TopologyRecoveryException e,
             CancellationToken recoveryCancellationToken)
         {
-            ESLog.Error("Topology recovery exception", e);
+            ESLog.Error($"{LogPrefix}Topology recovery exception", e);
             if (ShouldRetryRecoveryAfter(e.InnerException, recoveryCancellationToken))
             {
                 throw e;
@@ -271,11 +271,11 @@ namespace RabbitMQ.Client.Impl
                 // Recovery was cancelled by close or dispose. Saying this is "not a known problem
                 // with connectivity" would send an operator chasing a broker or topology fault
                 // during an ordinary shutdown, once per entity still being recovered.
-                ESLog.Info($"Recovery of a topology entity was abandoned because the connection is closing: {e.Message}");
+                ESLog.Info($"{LogPrefix}Recovery of a topology entity was abandoned because the connection is closing: {e.Message}");
                 return;
             }
 
-            ESLog.Info($"Will not retry recovery because of {e.InnerException?.GetType().FullName}: it's not a known problem with connectivity, ignoring it", e);
+            ESLog.Info($"{LogPrefix}Will not retry recovery because of {e.InnerException?.GetType().FullName}: it's not a known problem with connectivity, ignoring it: {e}");
         }
 
         /// <summary>
@@ -327,7 +327,7 @@ namespace RabbitMQ.Client.Impl
 
         private async ValueTask<bool> TryPerformAutomaticRecoveryAsync(CancellationToken cancellationToken)
         {
-            ESLog.Info("Performing automatic recovery");
+            ESLog.Info($"{LogPrefix}Performing automatic recovery");
 
             try
             {
@@ -375,7 +375,7 @@ namespace RabbitMQ.Client.Impl
                             .ConfigureAwait(false);
                     }
 
-                    ESLog.Info("Connection recovery completed");
+                    ESLog.Info($"{LogPrefix}Connection recovery completed");
                     ThrowIfDisposed();
                     await _recoverySucceededAsyncWrapper.InvokeAsync(this, AsyncEventArgs.CreateOrDefault(cancellationToken))
                         .ConfigureAwait(false);
@@ -386,7 +386,7 @@ namespace RabbitMQ.Client.Impl
                 // A failed reconnect also returns false and has already logged its error. #2223.
                 if (cancellationToken.IsCancellationRequested)
                 {
-                    ESLog.Warn("Connection delegate was manually closed. Aborted recovery.");
+                    ESLog.Warn($"{LogPrefix}Connection delegate was manually closed. Aborted recovery.");
                 }
             }
             catch (Exception e)
@@ -396,11 +396,11 @@ namespace RabbitMQ.Client.Impl
                 bool closing = cancellationToken.IsCancellationRequested;
                 if (closing)
                 {
-                    ESLog.Info("Connection recovery cancelled because the connection is closing.");
+                    ESLog.Info($"{LogPrefix}Connection recovery cancelled because the connection is closing.");
                 }
                 else
                 {
-                    ESLog.Error("Exception when recovering connection. Will try again after retry interval.", e);
+                    ESLog.Error($"{LogPrefix}Exception when recovering connection. Will try again after retry interval.", e);
                 }
 
                 try
@@ -425,7 +425,7 @@ namespace RabbitMQ.Client.Impl
                 }
                 catch (Exception e2)
                 {
-                    ESLog.Warn("Exception when aborting previous auto recovery connection.", e2);
+                    ESLog.Warn($"{LogPrefix}Exception when aborting previous auto recovery connection: {e2}");
                 }
 
                 // Reconnection failures raise this in TryRecoverConnectionDelegateAsync; topology and
@@ -468,7 +468,7 @@ namespace RabbitMQ.Client.Impl
             catch (Exception e)
             {
                 connectionActivity.SetActivityError(e);
-                ESLog.Error("Connection recovery exception.", e);
+                ESLog.Error($"{LogPrefix}Connection recovery exception.", e);
                 // Trigger recovery error events
                 if (!_connectionRecoveryErrorAsyncWrapper.IsEmpty)
                 {

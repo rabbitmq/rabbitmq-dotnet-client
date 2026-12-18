@@ -54,6 +54,10 @@ namespace RabbitMQ.Client.Impl
         private bool _disposed;
         private int _isDisposing;
 
+        // Tells connections apart in the shared EventSource log; the number covers missing and shared names. #2238.
+        private static long s_connectionCount;
+        internal string LogPrefix { get; }
+
         private Connection InnerConnection
         {
             get
@@ -68,6 +72,7 @@ namespace RabbitMQ.Client.Impl
             _config = config;
             _endpoints = endpoints;
             _innerConnection = innerConnection;
+            LogPrefix = $"[{config.ClientProvidedName}#{Interlocked.Increment(ref s_connectionCount)}] ";
 
             ConnectionShutdownAsync += HandleConnectionShutdownAsync;
 
