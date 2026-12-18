@@ -35,10 +35,26 @@ using RabbitMQ.Client.Events;
 namespace RabbitMQ.Client
 {
     /// <summary>
-    /// A marker interface for entities that are recoverable (currently connection or channel).
+    /// Notifies that a channel has been recovered as part of connection recovery. The channels
+    /// returned by <see cref="IConnection.CreateChannelAsync"/> implement this interface, so cast
+    /// an <see cref="IChannel"/> to it to subscribe to <see cref="RecoveryAsync"/>.
     /// </summary>
+    /// <remarks>
+    /// When <see cref="ConnectionFactory.AutomaticRecoveryEnabled"/> is <see langword="false"/>,
+    /// a channel accepts handlers and never invokes them. A channel the broker closes while its
+    /// connection stays open is not recovered. No connection implements this interface; use
+    /// <see cref="IConnection.RecoverySucceededAsync"/> for a connection.
+    /// </remarks>
     public interface IRecoverable
     {
+        /// <summary>
+        /// Raised after a connection recovery succeeds, once every channel has been recovered and
+        /// consumer recovery has run, and before <see cref="IConnection.RecoverySucceededAsync"/>.
+        /// </summary>
+        /// <remarks>
+        /// A handler added before a recovery begins stays subscribed through it and every
+        /// later recovery.
+        /// </remarks>
         event AsyncEventHandler<AsyncEventArgs> RecoveryAsync;
     }
 }
