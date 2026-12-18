@@ -96,17 +96,34 @@ namespace RabbitMQ.Client.Impl
 
             try
             {
-                await TryAuthenticating(options)
-                    .ConfigureAwait(false);
+                try
+                {
+                    await TryAuthenticating(options)
+                        .ConfigureAwait(false);
+                }
+                catch (ArgumentException e) when (e.ParamName == "sslProtocolType" && options.Version == SslProtocols.None)
+                {
+                    // SslProtocols.None is dysfunctional in this environment, possibly due to TLS version restrictions
+                    // in the app context, system or .NET version-specific behavior. See rabbitmq/rabbitmq-dotnet-client#764
+                    // for background.
+                    options.UseFallbackTlsVersions();
+                    await TryAuthenticating(options)
+                        .ConfigureAwait(false);
+                }
             }
-            catch (ArgumentException e) when (e.ParamName == "sslProtocolType" && options.Version == SslProtocols.None)
+            catch
             {
-                // SslProtocols.None is dysfunctional in this environment, possibly due to TLS version restrictions
-                // in the app context, system or .NET version-specific behavior. See rabbitmq/rabbitmq-dotnet-client#764
-                // for background.
-                options.UseFallbackTlsVersions();
-                await TryAuthenticating(options)
-                    .ConfigureAwait(false);
+                // The caller never receives the stream, so only this can free its TLS context. #2191.
+                // A dispose that throws must not replace the handshake failure.
+                try
+                {
+                    sslStream.Dispose();
+                }
+                catch
+                {
+                }
+
+                throw;
             }
 
             return sslStream;
