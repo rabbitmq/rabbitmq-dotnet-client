@@ -50,6 +50,18 @@ namespace RabbitMQ.Client
             [LoggerMessage(EventId = 502, EventName = "ActivityStopFailed", Level = LogLevel.Error,
                 Message = "An ActivityListener callback threw while stopping a RabbitMQ span")]
             public static partial void ActivityStopFailed(ILogger logger, Exception exception);
+
+            [LoggerMessage(EventId = 510, EventName = "messaging.send.exception", Level = LogLevel.Warning,
+                Message = "RabbitMQ publish failed")]
+            public static partial void MessagingSendException(ILogger logger, Exception exception);
+
+            [LoggerMessage(EventId = 511, EventName = "messaging.process.exception", Level = LogLevel.Error,
+                Message = "RabbitMQ consumer failed to process a message")]
+            public static partial void MessagingProcessException(ILogger logger, Exception exception);
+
+            [LoggerMessage(EventId = 512, EventName = "rabbitmq.client.connection.exception", Level = LogLevel.Warning,
+                Message = "RabbitMQ connection attempt failed")]
+            public static partial void ConnectionSpanException(ILogger logger, Exception exception);
         }
     }
 }

@@ -33,6 +33,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Linq;
 using System.Reflection;
@@ -41,6 +42,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Testing;
 using RabbitMQ.Client;
 using RabbitMQ.Client.ConsumerDispatching;
+using RabbitMQ.Client.Impl;
 using RabbitMQ.Client.Logging;
 using Xunit;
 
@@ -98,7 +100,10 @@ namespace Test.Unit
                 [420] = "ConsumerDispatcherFailed",
                 [500] = "TracingContextExtractorFailed",
                 [501] = "ActivityStartFailed",
-                [502] = "ActivityStopFailed"
+                [502] = "ActivityStopFailed",
+                [510] = "messaging.send.exception",
+                [511] = "messaging.process.exception",
+                [512] = "rabbitmq.client.connection.exception"
             };
 
             LoggerMessageAttribute[] actual = s_logMethods
@@ -162,6 +167,166 @@ namespace Test.Unit
             Assert.Equal(EventLevel.Informational, written.Level);
             Assert.Equal($"Unhandled HandleBasicConsumeOkAsync for tag {consumerTag}", written.Payload![0]);
             Assert.Equal(withLogger ? 1 : 0, logs.CountOf("ConsumerCallbackUnhandled"));
+        }
+
+        [Theory]
+        [InlineData(null, "SpanEvent")]
+        [InlineData("", "SpanEvent")]
+        [InlineData("log", "SpanEvent")]
+        [InlineData("logs,logs/dup", "SpanEvent")]
+        [InlineData("logs", "Log")]
+        [InlineData("LOGS", "Log")]
+        [InlineData("logs/dup", "SpanEventAndLog")]
+        public void ExceptionSignalOptInIsParsed(string? value, string expected)
+        {
+            Assert.Equal(expected, RabbitMQActivitySource.ParseExceptionSignal(value).ToString());
+        }
+
+        [Theory]
+        // signal, minimum level of the logger (null: no logger), span event, log record
+        [InlineData("SpanEvent", LogLevel.Trace, true, false)]
+        [InlineData("Log", LogLevel.Trace, false, true)]
+        [InlineData("SpanEventAndLog", LogLevel.Trace, true, true)]
+        [InlineData("Log", null, true, false)]
+        [InlineData("SpanEventAndLog", null, true, false)]
+        [InlineData("Log", LogLevel.Error, true, false)]
+        [InlineData("SpanEventAndLog", LogLevel.Error, true, false)]
+        public void SpanErrorFollowsTheExceptionSignal(string signal, LogLevel? minimumLevel, bool spanEvent,
+            bool logRecord)
+        {
+            var logs = new FakeLogCollector();
+            Activity? loggedIn = null;
+            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs, _ => loggedIn = Activity.Current,
+                minimumLevel ?? LogLevel.Trace);
+            ILogger logger = minimumLevel is null ? NullLogger.Instance : loggerFactory.CreateLogger("RabbitMQ.Client");
+
+            // A publish record is a Warning, so an Error minimum disables it.
+            using var spans = new Spans();
+            Activity activity = spans.Start("publish");
+            var exception = new InvalidOperationException("boom");
+            WithSignal(signal, () => activity.SetActivityError(exception, logger, SpanExceptionRecord.Send));
+
+            AssertError(activity, exception, spanEvent);
+            Assert.Equal(logRecord ? 1 : 0, logs.Count);
+            if (logRecord)
+            {
+                Assert.Same(exception, logs.LatestRecord.Exception);
+                Assert.Same(activity, loggedIn);
+            }
+        }
+
+        [Theory]
+        [InlineData("Send", LogLevel.Warning, "messaging.send.exception")]
+        [InlineData("Process", LogLevel.Error, "messaging.process.exception")]
+        [InlineData("Connection", LogLevel.Warning, "rabbitmq.client.connection.exception")]
+        public void SpanErrorRecordFollowsTheMessagingConventions(string name, LogLevel level, string eventName)
+        {
+            var record = (SpanExceptionRecord)typeof(SpanExceptionRecord).GetField(name)!.GetValue(null)!;
+            var logs = new FakeLogCollector();
+            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
+            using var spans = new Spans();
+            Activity activity = spans.Start(name);
+
+            WithSignal("Log", () => activity.SetActivityError(new InvalidOperationException(),
+                loggerFactory.CreateLogger("RabbitMQ.Client"), record));
+
+            FakeLogRecord entry = Assert.Single(logs.GetSnapshot());
+            Assert.Equal(level, entry.Level);
+            Assert.Equal(level, record.Level);
+            Assert.Equal(eventName, entry.Id.Name);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SpanErrorRecordIsWrittenWithTheFailingSpanCurrent(bool hasCurrent)
+        {
+            var loggedIn = new List<Activity?>();
+            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(new FakeLogCollector(),
+                _ => loggedIn.Add(Activity.Current));
+            using var spans = new Spans();
+            Activity failing = spans.Start("failing");
+            Activity.Current = null;
+            Activity? current = hasCurrent ? spans.Start("current") : null;
+
+            WithSignal("Log", () => failing.SetActivityError(new InvalidOperationException(),
+                loggerFactory.CreateLogger("RabbitMQ.Client"), SpanExceptionRecord.Send));
+
+            Assert.Same(failing, Assert.Single(loggedIn));
+            Assert.Same(current, Activity.Current);
+        }
+
+        [Theory]
+        [InlineData("SpanEvent", true, true)]
+        [InlineData("Log", true, false)]
+        [InlineData("Log", false, true)]
+        [InlineData("SpanEventAndLog", true, true)]
+        public void AlreadyLoggedExceptionIsNotLoggedAgain(string signal, bool isLogged, bool spanEvent)
+        {
+            using var spans = new Spans();
+            Activity activity = spans.Start("recovery");
+            var exception = new InvalidOperationException("boom");
+
+            WithSignal(signal, () => activity.SetActivityError(exception, isLogged));
+
+            AssertError(activity, exception, spanEvent);
+        }
+
+        private static void AssertError(Activity activity, Exception exception, bool spanEvent)
+        {
+            Assert.Equal(spanEvent ? 1 : 0, activity.Events.Count(e => e.Name == "exception"));
+            Assert.Equal(ActivityStatusCode.Error, activity.Status);
+            Assert.Equal(exception.Message, activity.StatusDescription);
+            Assert.Equal(exception.GetType().FullName, activity.GetTagItem("error.type"));
+        }
+
+        private static void WithSignal(string signal, Action action)
+        {
+            ExceptionSignal previous = RabbitMQActivitySource.ExceptionSignal;
+            RabbitMQActivitySource.ExceptionSignal = (ExceptionSignal)Enum.Parse(typeof(ExceptionSignal), signal);
+            try
+            {
+                action();
+            }
+            finally
+            {
+                RabbitMQActivitySource.ExceptionSignal = previous;
+            }
+        }
+
+        private sealed class Spans : IDisposable
+        {
+            private readonly ActivitySource _source = new ActivitySource(Guid.NewGuid().ToString());
+            private readonly ActivityListener _listener;
+            private readonly List<Activity> _activities = new List<Activity>();
+
+            public Spans()
+            {
+                _listener = new ActivityListener
+                {
+                    ShouldListenTo = source => ReferenceEquals(source, _source),
+                    Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded
+                };
+                ActivitySource.AddActivityListener(_listener);
+            }
+
+            public Activity Start(string name)
+            {
+                Activity activity = _source.StartActivity(name)!;
+                _activities.Add(activity);
+                return activity;
+            }
+
+            public void Dispose()
+            {
+                for (int i = _activities.Count - 1; i >= 0; i--)
+                {
+                    _activities[i].Dispose();
+                }
+
+                _listener.Dispose();
+                _source.Dispose();
+            }
         }
 
         private sealed class ClientEventListener : EventListener

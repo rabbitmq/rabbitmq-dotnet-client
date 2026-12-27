@@ -79,12 +79,12 @@ namespace RabbitMQ.Client
                      * later endpoint succeeds, the overall operation succeeded, and only the
                      * individual attempt failed.
                      */
-                    tcpConnectionActivity.SetActivityError(ex);
+                    tcpConnectionActivity.SetActivityError(ex, logger, SpanExceptionRecord.Connection);
                     exceptions.Add(ex);
                 }
                 catch (Exception e)
                 {
-                    tcpConnectionActivity.SetActivityError(e);
+                    tcpConnectionActivity.SetActivityError(e, logger, SpanExceptionRecord.Connection);
                     exceptions.Add(e);
                 }
             }

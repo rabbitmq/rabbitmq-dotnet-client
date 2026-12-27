@@ -479,9 +479,11 @@ namespace RabbitMQ.Client.Impl
             }
             catch (Exception e)
             {
-                connectionActivity.SetActivityError(e);
+                // This record stands in for the span's exception event, so it is written before the span decides.
+                bool isLogged = RabbitMQActivitySource.TryLogSpanException(connectionActivity, e, _config.Logger,
+                    SpanExceptionRecord.Recovery);
+                connectionActivity.SetActivityError(e, isLogged);
                 ESLog.Error("Connection recovery exception.", e);
-                Log.ConnectionRecoveryFailed(_config.Logger, e);
                 // Trigger recovery error events
                 if (!_connectionRecoveryErrorAsyncWrapper.IsEmpty)
                 {

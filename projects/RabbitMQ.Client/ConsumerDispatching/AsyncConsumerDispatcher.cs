@@ -68,7 +68,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                                  */
                                                 if (!(e is OperationCanceledException && work.CancellationToken.IsCancellationRequested))
                                                 {
-                                                    activity.SetActivityError(e);
+                                                    activity.SetActivityError(e, Logger, SpanExceptionRecord.Process);
                                                 }
                                                 throw;
                                             }

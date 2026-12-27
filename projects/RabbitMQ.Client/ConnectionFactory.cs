@@ -684,7 +684,8 @@ namespace RabbitMQ.Client
                 // matches what the caller observes rather than splitting one outcome across
                 // two buckets. See issue #1967.
                 var brokerUnreachableException = new BrokerUnreachableException(ex);
-                connectionActivity.SetActivityError(brokerUnreachableException);
+                connectionActivity.SetActivityError(brokerUnreachableException, config.Logger,
+                    SpanExceptionRecord.Connection);
                 throw brokerUnreachableException;
             }
         }

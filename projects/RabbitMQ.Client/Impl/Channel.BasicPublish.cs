@@ -217,7 +217,7 @@ namespace RabbitMQ.Client.Impl
                         ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
                     if (!isCallerCancellation)
                     {
-                        sendActivity.SetActivityError(ex);
+                        sendActivity.SetActivityError(ex, Logger, SpanExceptionRecord.Send);
                         recordedSendError = ex;
                     }
 
@@ -264,7 +264,7 @@ namespace RabbitMQ.Client.Impl
                     }
                     catch (Exception ex) when (!ReferenceEquals(ex, recordedSendError))
                     {
-                        sendActivity.SetActivityError(ex);
+                        sendActivity.SetActivityError(ex, Logger, SpanExceptionRecord.Send);
                         throw;
                     }
                     finally
@@ -374,7 +374,7 @@ namespace RabbitMQ.Client.Impl
                         ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
                     if (!isCallerCancellation)
                     {
-                        sendActivity.SetActivityError(ex);
+                        sendActivity.SetActivityError(ex, Logger, SpanExceptionRecord.Send);
                         recordedSendError = ex;
                     }
 
@@ -421,7 +421,7 @@ namespace RabbitMQ.Client.Impl
                     }
                     catch (Exception ex) when (!ReferenceEquals(ex, recordedSendError))
                     {
-                        sendActivity.SetActivityError(ex);
+                        sendActivity.SetActivityError(ex, Logger, SpanExceptionRecord.Send);
                         throw;
                     }
                     finally

@@ -743,30 +743,77 @@ namespace RabbitMQ.Client
          * expensive signals and dropped the cheap one that queries actually use.
          *
          * AddException is the only allocating signal (it builds an ActivityEvent) and
-         * fires even on a PropagationData-sampled span. That is deliberate, not an
-         * oversight: it is left unguarded rather than placed behind IsAllDataRequested
-         * because failure paths are not hot, so the allocation never lands on a hot
-         * path, and splitting it out would reintroduce the inconsistency above and turn
-         * the logs migration below into a three-site edit instead of one.
+         * fires even on a PropagationData-sampled span. That is deliberate: failure paths
+         * are not hot, and guarding it would reintroduce the inconsistency above.
          *
-         * The exception event is the one signal here on a deprecation path: the
-         * exceptions-on-spans convention is deprecated in favor of recording
-         * exceptions as log records, and Activity.AddException is expected to follow.
-         * The status and error.type are unaffected by that change. Keeping all three
-         * in one helper is what makes the eventual migration a single edit. See
-         * issues #1967 and #1992.
+         * OTEL_SEMCONV_EXCEPTION_SIGNAL_OPT_IN moves the exception from the span event to a
+         * log record; status and error.type are unaffected. docs/internal/opentelemetry-tracing-review.md.
          */
-        internal static void SetActivityError(this Activity? activity, Exception exception)
+        internal static void SetActivityError(this Activity? activity, Exception exception, ILogger logger,
+            SpanExceptionRecord record)
         {
             if (activity is null)
             {
                 return;
             }
 
-            activity.AddException(exception);
+            bool isLogged = ExceptionSignal != ExceptionSignal.SpanEvent
+                && TryLogSpanException(activity, exception, logger, record);
+            activity.SetActivityError(exception, isLogged);
+        }
+
+        // isLogged: a log record already carries the exception.
+        internal static void SetActivityError(this Activity? activity, Exception exception, bool isLogged)
+        {
+            if (activity is null)
+            {
+                return;
+            }
+
+            if (!isLogged || ExceptionSignal != ExceptionSignal.Log)
+            {
+                activity.AddException(exception);
+            }
+
             activity.SetStatus(ActivityStatusCode.Error, exception.Message);
             activity.SetTag(ErrorType, exception.GetType().FullName);
         }
+
+        // Writes the record with the failing span current. False when the level is disabled.
+        internal static bool TryLogSpanException(Activity? activity, Exception exception, ILogger logger,
+            SpanExceptionRecord record)
+        {
+            if (!logger.IsEnabled(record.Level))
+            {
+                return false;
+            }
+
+            Activity? previous = Activity.Current;
+            if (activity is not null)
+            {
+                Activity.Current = activity;
+            }
+
+            record.Write(logger, exception);
+            RestoreCurrentIf(activity, previous);
+            return true;
+        }
+
+        internal static ExceptionSignal ParseExceptionSignal(string? value)
+        {
+            if (string.Equals(value, "logs", StringComparison.OrdinalIgnoreCase))
+            {
+                return ExceptionSignal.Log;
+            }
+
+            return string.Equals(value, "logs/dup", StringComparison.OrdinalIgnoreCase)
+                ? ExceptionSignal.SpanEventAndLog
+                : ExceptionSignal.SpanEvent;
+        }
+
+        // Read once; settable for tests.
+        internal static ExceptionSignal ExceptionSignal { get; set; } =
+            ParseExceptionSignal(Environment.GetEnvironmentVariable("OTEL_SEMCONV_EXCEPTION_SIGNAL_OPT_IN"));
 
         internal static void SetNetworkTags(this Activity? activity, IFrameHandler frameHandler)
         {
