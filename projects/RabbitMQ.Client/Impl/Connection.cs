@@ -36,6 +36,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
@@ -109,6 +110,8 @@ namespace RabbitMQ.Client.Impl
         public uint FrameMax { get; private set; }
 
         public bool IsOpen => CloseReason is null;
+
+        internal ILogger Logger => _config.Logger;
 
         public int LocalPort => _frameHandler.LocalPort;
         public int RemotePort => _frameHandler.RemotePort;
@@ -300,6 +303,7 @@ namespace RabbitMQ.Client.Impl
                 await _channel0.ConnectionOpenAsync(_config.VirtualHost, cancellationToken)
                     .ConfigureAwait(false);
 
+                Log.Established(_config.Logger, Endpoint.HostName, Endpoint.Port);
                 return this;
             }
             catch
@@ -626,6 +630,7 @@ namespace RabbitMQ.Client.Impl
                 // We are quiescing, but still allow for server-close
             }
 
+            Log.ClosedByBroker(_config.Logger, reason.ReplyCode, reason.ReplyText);
             await OnShutdownAsync(reason)
                 .ConfigureAwait(false);
             await _session0.SetSessionClosingAsync(true, cancellationToken)
@@ -676,6 +681,7 @@ namespace RabbitMQ.Client.Impl
         private void LogCloseError(string error, Exception ex)
         {
             ESLog.Error(error, ex);
+            Log.CloseFailed(_config.Logger, error, ex);
 
             lock (_shutdownReport)
             {

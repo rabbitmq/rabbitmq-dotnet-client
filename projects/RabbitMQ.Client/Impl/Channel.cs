@@ -39,10 +39,12 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.ConsumerDispatching;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.Impl
 {
@@ -73,6 +75,8 @@ namespace RabbitMQ.Client.Impl
         // dispatcher starts. docs/internal/opentelemetry-tracing-review.md.
         internal ConnectionTracingOptions? TracingOptions { get; }
 
+        internal ILogger Logger { get; }
+
         // One resolve per basic.get, shared by the hit and the empty branch. Two resolves could
         // straddle a change to the process-wide default and give one span its name from one
         // configuration and its context from another.
@@ -81,8 +85,8 @@ namespace RabbitMQ.Client.Impl
             ResolvedTracingOptions tracing = RabbitMQActivitySource.ResolveTracingOptions(TracingOptions);
             return result != null
                 ? RabbitMQActivitySource.BasicGet(queue, result.RoutingKey, result.Exchange, result.DeliveryTag,
-                    result.BasicProperties, result.Body.Length, tracing)
-                : RabbitMQActivitySource.BasicGetEmpty(queue, tracing);
+                    result.BasicProperties, result.Body.Length, tracing, Logger)
+                : RabbitMQActivitySource.BasicGetEmpty(queue, tracing, Logger);
         }
 
         private bool _disposed;
@@ -92,6 +96,7 @@ namespace RabbitMQ.Client.Impl
         {
             ContinuationTimeout = createChannelOptions.ContinuationTimeout;
             TracingOptions = createChannelOptions.TracingOptions;
+            Logger = createChannelOptions.Logger;
             ConsumerDispatcher = new AsyncConsumerDispatcher(this, createChannelOptions.InternalConsumerDispatchConcurrency);
             Func<Exception, string, CancellationToken, Task> onExceptionAsync = (exception, context, cancellationToken) =>
                 OnCallbackExceptionAsync(CallbackExceptionEventArgs.Build(exception, context, cancellationToken));
@@ -862,6 +867,7 @@ namespace RabbitMQ.Client.Impl
             catch (Exception ex)
             {
                 Logging.ESLog.Error("Sending basic.cancel-ok failed unexpectedly.", ex);
+                Log.CancelOkFailed(Logger, ex);
             }
         }
 
@@ -1239,7 +1245,7 @@ namespace RabbitMQ.Client.Impl
                     }
                     finally
                     {
-                        RabbitMQActivitySource.SafeDispose(activity);
+                        RabbitMQActivitySource.SafeDispose(activity, Logger);
                     }
                 }
                 catch (OperationCanceledException)
@@ -2042,6 +2048,13 @@ namespace RabbitMQ.Client.Impl
 
                 return false;
             }
+        }
+
+        private static partial class Log
+        {
+            [LoggerMessage(EventId = 310, EventName = "CancelOkFailed", Level = LogLevel.Error,
+                Message = "Sending basic.cancel-ok failed unexpectedly")]
+            public static partial void CancelOkFailed(ILogger logger, Exception exception);
         }
     }
 }

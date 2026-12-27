@@ -33,6 +33,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client.Impl;
 
 namespace RabbitMQ.Client
@@ -156,6 +158,8 @@ namespace RabbitMQ.Client
         // null fall back to the process-wide default, read at each operation.
         internal readonly ConnectionTracingOptions? TracingOptions;
 
+        internal readonly ILogger Logger;
+
         internal ConnectionConfig(string virtualHost, string userName, string password,
             ICredentialsProvider? credentialsProvider,
             IEnumerable<IAuthMechanismFactory> authMechanisms,
@@ -164,7 +168,8 @@ namespace RabbitMQ.Client
             TopologyRecoveryFilter topologyRecoveryFilter, TopologyRecoveryExceptionHandler topologyRecoveryExceptionHandler,
             TimeSpan networkRecoveryInterval, TimeSpan heartbeatInterval, TimeSpan continuationTimeout, TimeSpan handshakeContinuationTimeout, TimeSpan requestedConnectionTimeout,
             ushort consumerDispatchConcurrency, ConnectionTracingOptions? tracingOptions,
-            Func<AmqpTcpEndpoint, CancellationToken, Task<IFrameHandler>> frameHandlerFactoryAsync)
+            Func<AmqpTcpEndpoint, CancellationToken, Task<IFrameHandler>> frameHandlerFactoryAsync,
+            ILogger? logger = null)
         {
             VirtualHost = virtualHost;
             UserName = userName;
@@ -187,6 +192,7 @@ namespace RabbitMQ.Client
             ConsumerDispatchConcurrency = consumerDispatchConcurrency;
             TracingOptions = tracingOptions;
             FrameHandlerFactoryAsync = frameHandlerFactoryAsync;
+            Logger = logger ?? NullLogger.Instance;
         }
     }
 }

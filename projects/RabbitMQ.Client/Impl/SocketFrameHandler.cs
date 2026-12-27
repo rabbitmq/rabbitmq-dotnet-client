@@ -37,12 +37,14 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.Impl
 {
-    internal sealed class SocketFrameHandler : IFrameHandler
+    internal sealed partial class SocketFrameHandler : IFrameHandler
     {
         private readonly AmqpTcpEndpoint _amqpTcpEndpoint;
         private readonly ITcpClient _socket;
@@ -68,8 +70,11 @@ namespace RabbitMQ.Client.Impl
 
         private static ReadOnlyMemory<byte> Amqp091ProtocolHeader => new byte[] { (byte)'A', (byte)'M', (byte)'Q', (byte)'P', 0, 0, 9, 1 };
 
-        private SocketFrameHandler(AmqpTcpEndpoint amqpTcpEndpoint, ITcpClient socket, Stream stream)
+        private readonly ILogger _logger;
+
+        private SocketFrameHandler(AmqpTcpEndpoint amqpTcpEndpoint, ITcpClient socket, Stream stream, ILogger logger)
         {
+            _logger = logger;
             _amqpTcpEndpoint = amqpTcpEndpoint;
             _socket = socket;
             try
@@ -170,7 +175,7 @@ namespace RabbitMQ.Client.Impl
         }
 
         public static async Task<SocketFrameHandler> CreateAsync(AmqpTcpEndpoint amqpTcpEndpoint, Func<AddressFamily, ITcpClient> socketFactory,
-            TimeSpan connectionTimeout, CancellationToken cancellationToken)
+            TimeSpan connectionTimeout, CancellationToken cancellationToken, ILogger? logger = null)
         {
             ITcpClient socket = await SocketFactory.OpenAsync(amqpTcpEndpoint, socketFactory, connectionTimeout, cancellationToken)
                 .ConfigureAwait(false);
@@ -201,7 +206,7 @@ namespace RabbitMQ.Client.Impl
                     }
                 }
 
-                SocketFrameHandler socketFrameHandler = new(amqpTcpEndpoint, socket, stream);
+                SocketFrameHandler socketFrameHandler = new(amqpTcpEndpoint, socket, stream, logger ?? NullLogger.Instance);
                 socketFrameHandler._writerTask = Task.Run(socketFrameHandler.WriteLoopAsync, cancellationToken);
                 return socketFrameHandler;
             }
@@ -356,7 +361,7 @@ namespace RabbitMQ.Client.Impl
         {
             if (_closed)
             {
-                frames.Dispose();
+                frames.Dispose(_logger);
                 return default;
             }
 
@@ -375,9 +380,9 @@ namespace RabbitMQ.Client.Impl
             // write (e.g. because WriteLoopAsync completed the writer with an
             // exception). In the rejection case `frames` never reached the
             // reader, so this method owns the dispose. See issue #1930.
-            return AwaitAndDisposeOnException(writeTask, frames);
+            return AwaitAndDisposeOnException(writeTask, frames, _logger);
 
-            static async ValueTask AwaitAndDisposeOnException(ValueTask task, OutgoingFrame frames)
+            static async ValueTask AwaitAndDisposeOnException(ValueTask task, OutgoingFrame frames, ILogger logger)
             {
                 try
                 {
@@ -385,7 +390,7 @@ namespace RabbitMQ.Client.Impl
                 }
                 catch
                 {
-                    frames.Dispose();
+                    frames.Dispose(logger);
                     throw;
                 }
             }
@@ -409,7 +414,7 @@ namespace RabbitMQ.Client.Impl
                         }
                         finally
                         {
-                            frames.Dispose();
+                            frames.Dispose(_logger);
                         }
                     }
 
@@ -426,6 +431,7 @@ namespace RabbitMQ.Client.Impl
                 // A failed serialization can leave a partial frame in the pipe. #2108.
                 CloseSocket();
                 ESLog.Error("Background socket write loop has crashed", ex);
+                Log.SocketWriteLoopFailed(_logger, ex);
                 throw;
             }
             finally
@@ -434,7 +440,7 @@ namespace RabbitMQ.Client.Impl
                 // the array pool rather than waiting for GC.
                 while (_channelReader.TryRead(out OutgoingFrame leftover))
                 {
-                    leftover.Dispose();
+                    leftover.Dispose(_logger);
                 }
             }
         }
@@ -467,6 +473,13 @@ namespace RabbitMQ.Client.Impl
             using var cts = new CancellationTokenSource(_flushTimeout);
             await _pipeWriter.FlushAsync(cts.Token).ConfigureAwait(false);
 #endif
+        }
+
+        private static partial class Log
+        {
+            [LoggerMessage(EventId = 120, EventName = "SocketWriteLoopFailed", Level = LogLevel.Error,
+                Message = "Background socket write loop has crashed")]
+            public static partial void SocketWriteLoopFailed(ILogger logger, Exception exception);
         }
     }
 }

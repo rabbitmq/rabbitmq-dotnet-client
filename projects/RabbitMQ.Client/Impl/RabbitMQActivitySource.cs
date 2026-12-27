@@ -5,11 +5,13 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Impl;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client
 {
-    public static class RabbitMQActivitySource
+    public static partial class RabbitMQActivitySource
     {
         // These constants are defined in the OpenTelemetry specification:
         // https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/#messaging-attributes
@@ -250,7 +252,7 @@ namespace RabbitMQ.Client
             return tags;
         }
 
-        internal static Activity? OpenConnection(bool isReconnection)
+        internal static Activity? OpenConnection(bool isReconnection, ILogger logger)
         {
             if (!s_connectionSource.HasListeners())
             {
@@ -258,7 +260,7 @@ namespace RabbitMQ.Client
             }
 
             Activity? connectionActivity =
-                s_connectionSource.StartRabbitMQActivity("connection attempt", ActivityKind.Client);
+                s_connectionSource.StartRabbitMQActivity(logger, "connection attempt", ActivityKind.Client);
             if (connectionActivity is { IsAllDataRequested: true })
             {
                 connectionActivity.SetTag(RabbitMQConnectionIsReconnection, isReconnection);
@@ -267,7 +269,7 @@ namespace RabbitMQ.Client
             return connectionActivity;
         }
 
-        internal static Activity? OpenTcpConnection(AmqpTcpEndpoint endpoint)
+        internal static Activity? OpenTcpConnection(AmqpTcpEndpoint endpoint, ILogger logger)
         {
             if (!s_connectionSource.HasListeners())
             {
@@ -275,7 +277,7 @@ namespace RabbitMQ.Client
             }
 
             Activity? activity =
-                s_connectionSource.StartRabbitMQActivity("tcp connection attempt", ActivityKind.Client);
+                s_connectionSource.StartRabbitMQActivity(logger, "tcp connection attempt", ActivityKind.Client);
             // Runs before SelectOneAsync's per-endpoint try, so it must not throw; a bad endpoint fails in the selector. #2132.
             if (activity is { IsAllDataRequested: true } && endpoint is not null)
             {
@@ -286,7 +288,7 @@ namespace RabbitMQ.Client
         }
 
         internal static Activity? BasicPublish(string routingKey, string exchange, int bodySize, IReadOnlyBasicProperties basicProperties,
-            ResolvedTracingOptions tracing, ActivityContext linkedContext = default)
+            ResolvedTracingOptions tracing, ILogger logger, ActivityContext linkedContext = default)
         {
             if (!s_publisherSource.HasListeners())
             {
@@ -298,9 +300,9 @@ namespace RabbitMQ.Client
             string spanName = SpanName(MessagingOperationNameBasicPublish, destination, anonymous, tracing);
 
             Activity? activity = linkedContext == default
-                ? s_publisherSource.StartRabbitMQActivity(spanName, ActivityKind.Producer,
+                ? s_publisherSource.StartRabbitMQActivity(logger, spanName, ActivityKind.Producer,
                     tags: MessagingCreationTags(MessagingOperationNameBasicPublish, MessagingOperationTypeSend, destination))
-                : s_publisherSource.StartLinkedRabbitMQActivity(spanName, ActivityKind.Producer, linkedContext,
+                : s_publisherSource.StartLinkedRabbitMQActivity(logger, spanName, ActivityKind.Producer, linkedContext,
                     tags: MessagingCreationTags(MessagingOperationNameBasicPublish, MessagingOperationTypeSend, destination));
             if (activity != null && activity.IsAllDataRequested)
             {
@@ -317,7 +319,7 @@ namespace RabbitMQ.Client
             return activity;
         }
 
-        internal static Activity? BasicGetEmpty(string queue, ResolvedTracingOptions tracing)
+        internal static Activity? BasicGetEmpty(string queue, ResolvedTracingOptions tracing, ILogger logger)
         {
             if (!s_subscriberSource.HasListeners())
             {
@@ -330,6 +332,7 @@ namespace RabbitMQ.Client
             bool anonymous = IsGeneratedName(queue);
 
             Activity? activity = s_subscriberSource.StartRabbitMQActivity(
+                logger,
                 SpanName(MessagingOperationNameBasicGet, destination, anonymous, tracing),
                 ActivityKind.Client,
                 tags: MessagingCreationTags(MessagingOperationNameBasicGet, MessagingOperationTypeReceive, destination));
@@ -351,7 +354,8 @@ namespace RabbitMQ.Client
         }
 
         internal static Activity? BasicGet(string queue, string routingKey, string exchange, ulong deliveryTag,
-            IReadOnlyBasicProperties readOnlyBasicProperties, int bodySize, ResolvedTracingOptions tracing)
+            IReadOnlyBasicProperties readOnlyBasicProperties, int bodySize, ResolvedTracingOptions tracing,
+            ILogger logger)
         {
             if (!s_subscriberSource.HasListeners())
             {
@@ -359,13 +363,14 @@ namespace RabbitMQ.Client
             }
 
             // Extract the PropagationContext of the upstream parent from the message headers.
-            ActivityContext linkedContext = ExtractUpstreamContext(tracing, readOnlyBasicProperties);
+            ActivityContext linkedContext = ExtractUpstreamContext(tracing, readOnlyBasicProperties, logger);
             ActivityContext parentContext = tracing.UsePublisherAsParent ? linkedContext : default;
 
             string destination = BuildDestinationName(MessagingRole.Consumer, exchange, routingKey, queue);
             bool anonymous = IsAnonymousDestination(MessagingRole.Consumer, exchange, routingKey, queue);
 
             Activity? activity = s_subscriberSource.StartLinkedRabbitMQActivity(
+                logger,
                 SpanName(MessagingOperationNameBasicGet, destination, anonymous, tracing), ActivityKind.Client,
                 linkedContext, parentContext,
                 tags: MessagingCreationTags(MessagingOperationNameBasicGet, MessagingOperationTypeReceive, destination));
@@ -383,7 +388,8 @@ namespace RabbitMQ.Client
         }
 
         internal static Activity? Deliver(string routingKey, string exchange, ulong deliveryTag,
-            IReadOnlyBasicProperties readOnlyBasicProperties, int bodySize, ResolvedTracingOptions tracing)
+            IReadOnlyBasicProperties readOnlyBasicProperties, int bodySize, ResolvedTracingOptions tracing,
+            ILogger logger)
         {
             if (!s_subscriberSource.HasListeners())
             {
@@ -391,7 +397,7 @@ namespace RabbitMQ.Client
             }
 
             // Extract the PropagationContext of the upstream parent from the message headers.
-            ActivityContext linkedContext = ExtractUpstreamContext(tracing, readOnlyBasicProperties);
+            ActivityContext linkedContext = ExtractUpstreamContext(tracing, readOnlyBasicProperties, logger);
             ActivityContext parentContext = tracing.UsePublisherAsParent ? linkedContext : default;
 
             // No queue: a delivery frame never carries the one it came from, so the two-part
@@ -399,6 +405,7 @@ namespace RabbitMQ.Client
             string destination = BuildDestinationName(MessagingRole.Consumer, exchange, routingKey, null);
 
             Activity? activity = s_subscriberSource.StartLinkedRabbitMQActivity(
+                logger,
                 // anonymous: false unavoidably, since a delivery frame carries no queue (#2055).
                 SpanName(MessagingOperationNameBasicDeliver, destination, anonymous: false, tracing),
                 ActivityKind.Consumer, linkedContext, parentContext,
@@ -414,7 +421,7 @@ namespace RabbitMQ.Client
 
         // The extractor is application code; a delivery must reach its consumer whatever it does. #2154.
         private static ActivityContext ExtractUpstreamContext(ResolvedTracingOptions tracing,
-            IReadOnlyBasicProperties properties)
+            IReadOnlyBasicProperties properties, ILogger logger)
         {
             try
             {
@@ -423,13 +430,14 @@ namespace RabbitMQ.Client
             catch (Exception ex)
             {
                 Logging.ESLog.Error("A tracing context extractor threw; the message is traced without its upstream context.", ex);
+                Log.TracingContextExtractorFailed(logger, ex);
                 return default;
             }
         }
 
         // Sample and ActivityStarted are application code; .NET does not catch them. A throw
         // must not drop a delivery or lose a fetched message. #2198.
-        private static Activity? StartRabbitMQActivity(this ActivitySource source, string name, ActivityKind kind,
+        private static Activity? StartRabbitMQActivity(this ActivitySource source, ILogger logger, string name, ActivityKind kind,
             ActivityContext parentContext = default, IEnumerable<KeyValuePair<string, object?>>? tags = null)
         {
             Activity? previous = Activity.Current;
@@ -443,12 +451,13 @@ namespace RabbitMQ.Client
             catch (Exception ex)
             {
                 Logging.ESLog.Error("An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span.", ex);
+                Log.ActivityStartFailed(logger, ex);
                 RestoreCurrentIf(activity, previous);
                 return null;
             }
         }
 
-        private static Activity? StartLinkedRabbitMQActivity(this ActivitySource source, string name, ActivityKind kind,
+        private static Activity? StartLinkedRabbitMQActivity(this ActivitySource source, ILogger logger, string name, ActivityKind kind,
             ActivityContext linkedContext = default, ActivityContext parentContext = default,
             IEnumerable<KeyValuePair<string, object?>>? tags = null)
         {
@@ -470,6 +479,7 @@ namespace RabbitMQ.Client
             catch (Exception ex)
             {
                 Logging.ESLog.Error("An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span.", ex);
+                Log.ActivityStartFailed(logger, ex);
                 RestoreCurrentIf(activity, previous);
                 return null;
             }
@@ -488,7 +498,7 @@ namespace RabbitMQ.Client
         // ActivityStopped is application code; .NET does not catch it. A throw must not lose a
         // fetch result or leave the span as Activity.Current for later deliveries. #2198.
         // Its callers run where nothing was current before the span, so clearing is restoring.
-        internal static void SafeDispose(Activity? activity)
+        internal static void SafeDispose(Activity? activity, ILogger logger)
         {
             if (activity is null)
             {
@@ -502,6 +512,7 @@ namespace RabbitMQ.Client
             catch (Exception ex)
             {
                 Logging.ESLog.Error("An ActivityListener callback threw while stopping a RabbitMQ span.", ex);
+                Log.ActivityStopFailed(logger, ex);
             }
 
             RestoreCurrentIf(activity, null);

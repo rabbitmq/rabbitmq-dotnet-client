@@ -28,6 +28,7 @@
   <ItemGroup>
     <PackageReference Include="System.Text.Json" />
     <PackageReference Include="EasyNetQ.Management.Client" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.abstractions" />
   </ItemGroup>

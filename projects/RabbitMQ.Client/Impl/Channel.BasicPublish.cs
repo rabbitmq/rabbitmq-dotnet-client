@@ -38,6 +38,7 @@ using System.Threading;
 using System.Threading.RateLimiting;
 using System.Threading.Tasks;
 using RabbitMQ.Client.Framing;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.Impl
 {
@@ -104,10 +105,10 @@ namespace RabbitMQ.Client.Impl
             return BasicPublishCoreAsync(cmd, basicProperties, body, bodyOwner, exchange.Value, routingKey.Value, cancellationToken);
         }
 
-        private static void ThrowIfNullAddress(CachedString exchange, CachedString routingKey, IDisposable? bodyOwner)
+        private void ThrowIfNullAddress(CachedString exchange, CachedString routingKey, IDisposable? bodyOwner)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(exchange, bodyOwner, nameof(exchange));
-            BodyOwner.DisposeOwnerAndThrowIfNull(routingKey, bodyOwner, nameof(routingKey));
+            BodyOwner.DisposeOwnerAndThrowIfNull(exchange, bodyOwner, nameof(exchange), Logger);
+            BodyOwner.DisposeOwnerAndThrowIfNull(routingKey, bodyOwner, nameof(routingKey), Logger);
         }
 
         /// <summary>
@@ -118,11 +119,11 @@ namespace RabbitMQ.Client.Impl
         /// A stricter total-frame-set-size check in <see cref="Framing.GetTotalFrameSetSize"/> guards further downstream.
         /// This check is kept here as well so an oversize body is rejected synchronously, before a publisher confirmation sequence number is consumed.
         /// </summary>
-        private static void ValidateBodyLength(ReadOnlySequence<byte> body, IDisposable? bodyOwner)
+        private void ValidateBodyLength(ReadOnlySequence<byte> body, IDisposable? bodyOwner)
         {
             if (body.Length > int.MaxValue)
             {
-                BodyOwner.Dispose(bodyOwner);
+                BodyOwner.Dispose(bodyOwner, Logger);
                 throw new ArgumentOutOfRangeException(nameof(body), body.Length,
                     $"Message body of {body.Length} bytes exceeds the maximum of {int.MaxValue} bytes.");
             }
@@ -179,7 +180,7 @@ namespace RabbitMQ.Client.Impl
                     {
                         tracing = RabbitMQActivitySource.ResolveTracingOptions(TracingOptions);
                         sendActivity = RabbitMQActivitySource.BasicPublish(routingKey, exchange, body.Length,
-                            basicProperties, tracing);
+                            basicProperties, tracing, Logger);
                     }
 
                     publisherConfirmationInfo = MaybeStartPublisherConfirmationTracking();
@@ -278,7 +279,7 @@ namespace RabbitMQ.Client.Impl
             {
                 if (!bodyOwnerTransferred)
                 {
-                    BodyOwner.Dispose(bodyOwner);
+                    BodyOwner.Dispose(bodyOwner, Logger);
                 }
             }
         }
@@ -336,7 +337,7 @@ namespace RabbitMQ.Client.Impl
                     {
                         tracing = RabbitMQActivitySource.ResolveTracingOptions(TracingOptions);
                         sendActivity = RabbitMQActivitySource.BasicPublish(routingKey, exchange, (int)body.Length,
-                            basicProperties, tracing);
+                            basicProperties, tracing, Logger);
                     }
 
                     publisherConfirmationInfo = MaybeStartPublisherConfirmationTracking();
@@ -435,7 +436,7 @@ namespace RabbitMQ.Client.Impl
             {
                 if (!bodyOwnerTransferred)
                 {
-                    BodyOwner.Dispose(bodyOwner);
+                    BodyOwner.Dispose(bodyOwner, Logger);
                 }
             }
         }

@@ -162,6 +162,7 @@ namespace RabbitMQ.Client.Impl
                 catch (Exception e)
                 {
                     ESLog.Error("Main recovery loop threw unexpected exception.", e);
+                    Log.RecoveryLoopFailed(_config.Logger, e);
                 }
                 finally
                 {
@@ -230,6 +231,7 @@ namespace RabbitMQ.Client.Impl
                     if (timeoutTokenSource.Token.IsCancellationRequested)
                     {
                         ESLog.Warn("Timeout while trying to stop background AutorecoveringConnection recovery loop.");
+                        Log.RecoveryStopTimedOut(_config.Logger);
                     }
                     else if (cancellationToken.IsCancellationRequested)
                     {
@@ -258,10 +260,11 @@ namespace RabbitMQ.Client.Impl
          * a handler has no way to say it handled the failure. See
          * docs/internal/topology-recovery-exception-handling.md.
          */
-        private static void HandleTopologyRecoveryException(TopologyRecoveryException e,
+        private void HandleTopologyRecoveryException(TopologyRecoveryException e,
             CancellationToken recoveryCancellationToken)
         {
             ESLog.Error("Topology recovery exception", e);
+            Log.TopologyRecoveryFailed(_config.Logger, e);
             if (ShouldRetryRecoveryAfter(e.InnerException, recoveryCancellationToken))
             {
                 throw e;
@@ -272,10 +275,12 @@ namespace RabbitMQ.Client.Impl
                 // with connectivity" would send an operator chasing a broker or topology fault
                 // during an ordinary shutdown, once per entity still being recovered.
                 ESLog.Info($"Recovery of a topology entity was abandoned because the connection is closing: {e.Message}");
+                Log.TopologyRecoveryAbandoned(_config.Logger, e);
                 return;
             }
 
             ESLog.Info($"Will not retry recovery because of {e.InnerException?.GetType().FullName}: it's not a known problem with connectivity, ignoring it", e);
+            Log.TopologyRecoveryNotRetried(_config.Logger, e.InnerException?.GetType().FullName, e);
         }
 
         /// <summary>
@@ -328,6 +333,7 @@ namespace RabbitMQ.Client.Impl
         private async ValueTask<bool> TryPerformAutomaticRecoveryAsync(CancellationToken cancellationToken)
         {
             ESLog.Info("Performing automatic recovery");
+            Log.RecoveryStarted(_config.Logger);
 
             try
             {
@@ -376,6 +382,7 @@ namespace RabbitMQ.Client.Impl
                     }
 
                     ESLog.Info("Connection recovery completed");
+                    Log.RecoverySucceeded(_config.Logger);
                     ThrowIfDisposed();
                     await _recoverySucceededAsyncWrapper.InvokeAsync(this, AsyncEventArgs.CreateOrDefault(cancellationToken))
                         .ConfigureAwait(false);
@@ -387,6 +394,7 @@ namespace RabbitMQ.Client.Impl
                 if (cancellationToken.IsCancellationRequested)
                 {
                     ESLog.Warn("Connection delegate was manually closed. Aborted recovery.");
+                    Log.RecoveryAborted(_config.Logger);
                 }
             }
             catch (Exception e)
@@ -397,10 +405,12 @@ namespace RabbitMQ.Client.Impl
                 if (closing)
                 {
                     ESLog.Info("Connection recovery cancelled because the connection is closing.");
+                    Log.RecoveryCancelled(_config.Logger);
                 }
                 else
                 {
                     ESLog.Error("Exception when recovering connection. Will try again after retry interval.", e);
+                    Log.RecoveryAttemptFailed(_config.Logger, e);
                 }
 
                 try
@@ -426,6 +436,7 @@ namespace RabbitMQ.Client.Impl
                 catch (Exception e2)
                 {
                     ESLog.Warn("Exception when aborting previous auto recovery connection.", e2);
+                    Log.RecoveryCleanupFailed(_config.Logger, e2);
                 }
 
                 // Reconnection failures raise this in TryRecoverConnectionDelegateAsync; topology and
@@ -443,11 +454,12 @@ namespace RabbitMQ.Client.Impl
         private async ValueTask<bool> TryRecoverConnectionDelegateAsync(CancellationToken cancellationToken)
         {
             Connection? maybeNewInnerConnection = null;
-            using Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(true);
+            using Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(true, _config.Logger);
             try
             {
                 Connection defunctConnection = _innerConnection;
-                IFrameHandler fh = await _endpoints.SelectOneAsync(_config.FrameHandlerFactoryAsync, cancellationToken)
+                IFrameHandler fh = await _endpoints
+                    .SelectOneAsync(_config.FrameHandlerFactoryAsync, _config.Logger, cancellationToken)
                     .ConfigureAwait(false);
                 connectionActivity?.SetNetworkTags(fh);
                 maybeNewInnerConnection = new Connection(_config, fh);
@@ -469,6 +481,7 @@ namespace RabbitMQ.Client.Impl
             {
                 connectionActivity.SetActivityError(e);
                 ESLog.Error("Connection recovery exception.", e);
+                Log.ConnectionRecoveryFailed(_config.Logger, e);
                 // Trigger recovery error events
                 if (!_connectionRecoveryErrorAsyncWrapper.IsEmpty)
                 {

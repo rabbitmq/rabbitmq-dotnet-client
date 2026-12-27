@@ -30,22 +30,24 @@
 //---------------------------------------------------------------------------
 
 using System;
+using Microsoft.Extensions.Logging;
 
 namespace RabbitMQ.Client
 {
-    internal static class BodyOwner
+    internal static partial class BodyOwner
     {
         // The caller has already handed over bodyOwner, so rejecting an argument disposes it. #2101.
-        internal static void DisposeOwnerAndThrowIfNull(object? argument, IDisposable? bodyOwner, string paramName)
+        internal static void DisposeOwnerAndThrowIfNull(object? argument, IDisposable? bodyOwner, string paramName,
+            ILogger? logger = null)
         {
             if (argument is null)
             {
-                Dispose(bodyOwner);
+                Dispose(bodyOwner, logger);
                 throw new ArgumentNullException(paramName);
             }
         }
 
-        internal static void Dispose(IDisposable? bodyOwner)
+        internal static void Dispose(IDisposable? bodyOwner, ILogger? logger = null)
         {
             try
             {
@@ -57,12 +59,23 @@ namespace RabbitMQ.Client
                 try
                 {
                     Logging.ESLog.Error("A message body owner threw from Dispose.", ex);
+                    if (logger is not null)
+                    {
+                        Log.BodyOwnerDisposeFailed(logger, ex);
+                    }
                 }
                 catch
                 {
                     // Logging reads the exception, which is the application's too.
                 }
             }
+        }
+
+        private static partial class Log
+        {
+            [LoggerMessage(EventId = 130, EventName = "BodyOwnerDisposeFailed", Level = LogLevel.Error,
+                Message = "A message body owner threw from Dispose")]
+            public static partial void BodyOwnerDisposeFailed(ILogger logger, Exception exception);
         }
     }
 }

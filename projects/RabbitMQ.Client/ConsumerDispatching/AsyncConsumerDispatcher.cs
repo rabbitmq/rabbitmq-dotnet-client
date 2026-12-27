@@ -1,13 +1,14 @@
 ﻿using System;
 using System.Diagnostics;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Impl;
 using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.ConsumerDispatching
 {
-    internal sealed class AsyncConsumerDispatcher : ConsumerDispatcherChannelBase
+    internal sealed partial class AsyncConsumerDispatcher : ConsumerDispatcherChannelBase
     {
         internal AsyncConsumerDispatcher(Channel channel, ushort concurrency)
             : base(channel, concurrency)
@@ -34,7 +35,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                         Activity? activity = RabbitMQActivitySource.SubscriberHasListeners
                                             ? RabbitMQActivitySource.Deliver(work.RoutingKey!, work.Exchange!,
                                                 work.DeliveryTag, work.BasicProperties!, work.Body.Size,
-                                                RabbitMQActivitySource.ResolveTracingOptions(_channel.TracingOptions))
+                                                RabbitMQActivitySource.ResolveTracingOptions(_channel.TracingOptions), Logger)
                                             : null;
                                         try
                                         {
@@ -74,7 +75,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                         }
                                         finally
                                         {
-                                            RabbitMQActivitySource.SafeDispose(activity);
+                                            RabbitMQActivitySource.SafeDispose(activity, Logger);
                                         }
                                         break;
                                     case WorkType.Cancel:
@@ -118,9 +119,17 @@ namespace RabbitMQ.Client.ConsumerDispatching
                     using (work)
                     {
                         ESLog.Warn($"discarding consumer work: {work.WorkType}");
+                        Log.ConsumerWorkDiscarded(Logger, work.WorkType, work.ConsumerTag);
                     }
                 }
             }
+        }
+
+        private static partial class Log
+        {
+            [LoggerMessage(EventId = 410, EventName = "ConsumerWorkDiscarded", Level = LogLevel.Warning,
+                Message = "Discarded consumer work {WorkType} for consumer tag {ConsumerTag}")]
+            public static partial void ConsumerWorkDiscarded(ILogger logger, WorkType workType, string? consumerTag);
         }
     }
 }

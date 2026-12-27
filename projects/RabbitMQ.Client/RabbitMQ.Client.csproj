@@ -63,6 +63,7 @@
       Note: do NOT upgrade this dependency unless necessary
       See https://github.com/rabbitmq/rabbitmq-dotnet-client/pull/1481#pullrequestreview-1847905299
     -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="System.IO.Pipelines" />
     <PackageReference Include="System.Threading.RateLimiting" />
     <PackageReference Include="Nullable" PrivateAssets="all" />

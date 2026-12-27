@@ -33,12 +33,14 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.ConsumerDispatching
 {
-    internal abstract class ConsumerDispatcherChannelBase : ConsumerDispatcherBase, IConsumerDispatcher
+    internal abstract partial class ConsumerDispatcherChannelBase : ConsumerDispatcherBase, IConsumerDispatcher
     {
         protected readonly Impl.Channel _channel;
         protected readonly System.Threading.Channels.ChannelReader<WorkStruct> _reader;
@@ -55,7 +57,11 @@ namespace RabbitMQ.Client.ConsumerDispatching
          */
         private readonly CancellationToken _shutdownToken;
 
+        // Tests and benchmarks build a dispatcher without a channel.
+        private static ILogger LoggerOf(Impl.Channel? channel) => channel?.Logger ?? NullLogger.Instance;
+
         internal ConsumerDispatcherChannelBase(Impl.Channel channel, ushort concurrency)
+            : base(LoggerOf(channel))
         {
             _channel = channel;
 
@@ -276,6 +282,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                     if (foundUnexpectedException)
                     {
                         ESLog.Warn("consumer dispatcher task had unexpected exceptions (async)");
+                        Log.ConsumerDispatcherFailed(Logger, aex);
                     }
                 }
                 catch (OperationCanceledException)
@@ -498,6 +505,13 @@ namespace RabbitMQ.Client.ConsumerDispatching
             // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method
             Dispose(disposing: true);
             GC.SuppressFinalize(this);
+        }
+
+        private static partial class Log
+        {
+            [LoggerMessage(EventId = 420, EventName = "ConsumerDispatcherFailed", Level = LogLevel.Warning,
+                Message = "Consumer dispatcher task had unexpected exceptions")]
+            public static partial void ConsumerDispatcherFailed(ILogger logger, Exception exception);
         }
     }
 }

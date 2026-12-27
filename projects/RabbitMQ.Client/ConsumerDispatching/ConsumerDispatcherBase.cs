@@ -33,20 +33,25 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
 
 namespace RabbitMQ.Client.ConsumerDispatching
 {
     internal abstract class ConsumerDispatcherBase
     {
-        private static readonly FallbackConsumer s_fallbackConsumer = new FallbackConsumer();
+        private readonly FallbackConsumer _fallbackConsumer;
         private readonly ConcurrentDictionary<string, IAsyncBasicConsumer> _consumers = new ConcurrentDictionary<string, IAsyncBasicConsumer>();
 
         public IAsyncBasicConsumer? DefaultConsumer { get; set; }
 
-        protected ConsumerDispatcherBase()
+        protected ConsumerDispatcherBase(ILogger logger)
         {
+            Logger = logger;
+            _fallbackConsumer = new FallbackConsumer(logger);
         }
+
+        protected ILogger Logger { get; }
 
         protected void AddConsumer(IAsyncBasicConsumer consumer, string tag)
         {
@@ -91,7 +96,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
         [MethodImpl(MethodImplOptions.NoInlining)]
         private IAsyncBasicConsumer GetDefaultOrFallbackConsumer()
         {
-            return DefaultConsumer ?? s_fallbackConsumer;
+            return DefaultConsumer ?? _fallbackConsumer;
         }
     }
 }

@@ -34,6 +34,7 @@ using System.IO;
 using System.Threading;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Framing;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.Impl
 {
@@ -104,6 +105,7 @@ namespace RabbitMQ.Client.Impl
                     else
                     {
                         _missedHeartbeats++;
+                        Log.HeartbeatMissed(_config.Logger, _missedHeartbeats);
                     }
 
                     // We need to wait for at least two complete heartbeat setting

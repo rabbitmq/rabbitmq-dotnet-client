@@ -25,30 +25,38 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.ConsumerDispatching
 {
-    internal sealed class FallbackConsumer : IAsyncBasicConsumer
+    internal sealed partial class FallbackConsumer : IAsyncBasicConsumer
     {
+        private readonly ILogger _logger;
+
+        public FallbackConsumer(ILogger logger) => _logger = logger;
+
         public IChannel? Channel { get; } = null;
 
         Task IAsyncBasicConsumer.HandleBasicCancelAsync(string consumerTag, CancellationToken cancellationToken)
         {
             ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicCancelAsync)} for tag {consumerTag}");
+            Log.ConsumerCallbackUnhandled(_logger, nameof(IAsyncBasicConsumer.HandleBasicCancelAsync), consumerTag);
             return Task.CompletedTask;
         }
 
         Task IAsyncBasicConsumer.HandleBasicCancelOkAsync(string consumerTag, CancellationToken cancellationToken)
         {
             ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicCancelOkAsync)} for tag {consumerTag}");
+            Log.ConsumerCallbackUnhandled(_logger, nameof(IAsyncBasicConsumer.HandleBasicCancelOkAsync), consumerTag);
             return Task.CompletedTask;
         }
 
         Task IAsyncBasicConsumer.HandleBasicConsumeOkAsync(string consumerTag, CancellationToken cancellationToken)
         {
             ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicConsumeOkAsync)} for tag {consumerTag}");
+            Log.ConsumerCallbackUnhandled(_logger, nameof(IAsyncBasicConsumer.HandleBasicConsumeOkAsync), consumerTag);
             return Task.CompletedTask;
         }
 
@@ -56,13 +64,26 @@ namespace RabbitMQ.Client.ConsumerDispatching
             IReadOnlyBasicProperties properties, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
         {
             ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicDeliverAsync)} for tag {consumerTag}");
+            Log.ConsumerCallbackUnhandled(_logger, nameof(IAsyncBasicConsumer.HandleBasicDeliverAsync), consumerTag);
             return Task.CompletedTask;
         }
 
         Task IAsyncBasicConsumer.HandleChannelShutdownAsync(object channel, ShutdownEventArgs reason)
         {
             ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleChannelShutdownAsync)}");
+            Log.ChannelShutdownUnhandled(_logger, nameof(IAsyncBasicConsumer.HandleChannelShutdownAsync));
             return Task.CompletedTask;
+        }
+
+        internal static partial class Log
+        {
+            [LoggerMessage(EventId = 400, EventName = "ConsumerCallbackUnhandled", Level = LogLevel.Information,
+                Message = "Unhandled {Callback} for consumer tag {ConsumerTag}")]
+            public static partial void ConsumerCallbackUnhandled(ILogger logger, string callback, string consumerTag);
+
+            [LoggerMessage(EventId = 401, EventName = "ChannelShutdownUnhandled", Level = LogLevel.Information,
+                Message = "Unhandled {Callback}")]
+            public static partial void ChannelShutdownUnhandled(ILogger logger, string callback);
         }
     }
 }

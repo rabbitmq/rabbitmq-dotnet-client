@@ -1,0 +1,2 @@
+RabbitMQ.Client.ConnectionFactory.LoggerFactory.get -> Microsoft.Extensions.Logging.ILoggerFactory?
+RabbitMQ.Client.ConnectionFactory.LoggerFactory.set -> void

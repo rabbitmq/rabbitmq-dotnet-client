@@ -183,12 +183,14 @@ namespace Test.Unit
                 "ConsumerDispatchConcurrency",
                 "ContinuationTimeout",
                 "InternalConsumerDispatchConcurrency",
+                "Logger",
                 "OutstandingPublisherConfirmationsRateLimiter",
                 "PublisherConfirmationTrackingEnabled",
                 "PublisherConfirmationsEnabled",
                 "TracingOptions",
                 "_connectionConfigConsumerDispatchConcurrency",
                 "_connectionConfigContinuationTimeout",
+                "_connectionConfigLogger",
                 "_connectionConfigTracingOptions"
             };
 

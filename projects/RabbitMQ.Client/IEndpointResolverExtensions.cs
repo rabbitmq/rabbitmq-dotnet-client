@@ -34,19 +34,30 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using RabbitMQ.Client.Impl;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client
 {
     public static class EndpointResolverExtensions
     {
-        public static async Task<T> SelectOneAsync<T>(this IEndpointResolver resolver,
+        public static Task<T> SelectOneAsync<T>(this IEndpointResolver resolver,
             Func<AmqpTcpEndpoint, CancellationToken, Task<T>> selector, CancellationToken cancellationToken)
+        {
+            return resolver.SelectOneAsync(selector, NullLogger.Instance, cancellationToken);
+        }
+
+        internal static async Task<T> SelectOneAsync<T>(this IEndpointResolver resolver,
+            Func<AmqpTcpEndpoint, CancellationToken, Task<T>> selector, ILogger logger,
+            CancellationToken cancellationToken)
         {
             var exceptions = new List<Exception>();
             foreach (AmqpTcpEndpoint ep in resolver.All())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using Activity? tcpConnectionActivity = RabbitMQActivitySource.OpenTcpConnection(ep);
+                using Activity? tcpConnectionActivity = RabbitMQActivitySource.OpenTcpConnection(ep, logger);
 
                 try
                 {

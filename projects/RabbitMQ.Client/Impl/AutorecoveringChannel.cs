@@ -36,6 +36,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.ConsumerDispatching;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Framing;
@@ -43,7 +44,7 @@ using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.Impl
 {
-    internal sealed class AutorecoveringChannel : IChannel, IRecoverable
+    internal sealed partial class AutorecoveringChannel : IChannel, IRecoverable
     {
         private readonly CreateChannelOptions _createChannelOptions;
 
@@ -84,7 +85,7 @@ namespace RabbitMQ.Client.Impl
             }
             catch (ObjectDisposedException)
             {
-                BodyOwner.Dispose(bodyOwner);
+                BodyOwner.Dispose(bodyOwner, _innerChannel.Logger);
                 throw;
             }
         }
@@ -310,6 +311,7 @@ namespace RabbitMQ.Client.Impl
             catch (Exception e)
             {
                 ESLog.Warn($"Caught an exception while disposing the {which} channel: {e}");
+                Log.ChannelDisposeFailed(channel.Logger, which, e);
             }
         }
 
@@ -682,6 +684,7 @@ namespace RabbitMQ.Client.Impl
             catch (Exception e)
             {
                 ESLog.Warn($"Caught an exception while deregistering a disposed channel: {e}");
+                Log.ChannelDeregistrationFailed(_innerChannel.Logger, e);
             }
         }
 
@@ -710,6 +713,17 @@ namespace RabbitMQ.Client.Impl
 
                 return false;
             }
+        }
+
+        private static partial class Log
+        {
+            [LoggerMessage(EventId = 300, EventName = "ChannelDisposeFailed", Level = LogLevel.Warning,
+                Message = "Caught an exception while disposing the {ChannelKind} channel")]
+            public static partial void ChannelDisposeFailed(ILogger logger, string channelKind, Exception exception);
+
+            [LoggerMessage(EventId = 301, EventName = "ChannelDeregistrationFailed", Level = LogLevel.Warning,
+                Message = "Caught an exception while deregistering a disposed channel")]
+            public static partial void ChannelDeregistrationFailed(ILogger logger, Exception exception);
         }
     }
 }

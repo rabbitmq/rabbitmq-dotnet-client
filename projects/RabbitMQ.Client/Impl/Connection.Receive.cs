@@ -238,6 +238,7 @@ namespace RabbitMQ.Client.Impl
                     ESLog.Info(
                         "Received channel.close for channel {0} after its session was removed; sending channel.close-ok.",
                         frame.Channel);
+                    Log.LateChannelCloseReceived(_config.Logger, frame.Channel);
 
                     var closeOk = new ChannelCloseOk();
                     OutgoingFrame bytes = Framing.SerializeToFrames(ref closeOk, (ushort)frame.Channel);
@@ -252,6 +253,7 @@ namespace RabbitMQ.Client.Impl
                     ESLog.Info(
                         "Received late channel.close-ok for channel {0}; releasing reserved channel number.",
                         frame.Channel);
+                    Log.LateChannelCloseOkReceived(_config.Logger, frame.Channel);
                     return;
                 }
             }
@@ -259,6 +261,7 @@ namespace RabbitMQ.Client.Impl
             ESLog.Info(
                 "Discarding frame type {0} for channel {1} after its session was removed.",
                 frame.Type, frame.Channel);
+            Log.LateFrameDiscarded(_config.Logger, frame.Type, frame.Channel);
         }
 
         ///<remarks>
