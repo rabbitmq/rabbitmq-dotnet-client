@@ -51,6 +51,7 @@ namespace RabbitMQ.Client.Impl
         private volatile bool _closed;
 
         private readonly ConnectionConfig _config;
+        private readonly bool _isReconnection;
         private readonly Channel _channel0;
         private readonly MainSession _session0;
 
@@ -60,9 +61,10 @@ namespace RabbitMQ.Client.Impl
         private ShutdownEventArgs? _closeReason;
         public ShutdownEventArgs? CloseReason => Volatile.Read(ref _closeReason);
 
-        internal Connection(ConnectionConfig config, IFrameHandler frameHandler)
+        internal Connection(ConnectionConfig config, IFrameHandler frameHandler, bool isReconnection = false)
         {
             _config = config;
+            _isReconnection = isReconnection;
             _frameHandler = frameHandler;
 
             _callbackExceptionAsyncWrapper =
@@ -303,7 +305,14 @@ namespace RabbitMQ.Client.Impl
                 await _channel0.ConnectionOpenAsync(_config.VirtualHost, cancellationToken)
                     .ConfigureAwait(false);
 
-                Log.Established(_config.Logger, Endpoint.HostName, Endpoint.Port);
+                if (_isReconnection)
+                {
+                    Log.Reestablished(_config.Logger, _config.LogClientProvidedName, Endpoint.HostName, Endpoint.Port);
+                }
+                else
+                {
+                    Log.Established(_config.Logger, _config.LogClientProvidedName, Endpoint.HostName, Endpoint.Port);
+                }
                 return this;
             }
             catch
@@ -630,7 +639,7 @@ namespace RabbitMQ.Client.Impl
                 // We are quiescing, but still allow for server-close
             }
 
-            Log.ClosedByBroker(_config.Logger, reason.ReplyCode, reason.ReplyText);
+            Log.ClosedByBroker(_config.Logger, _config.LogClientProvidedName, reason.ReplyCode, reason.ReplyText);
             await OnShutdownAsync(reason)
                 .ConfigureAwait(false);
             await _session0.SetSessionClosingAsync(true, cancellationToken)
@@ -681,7 +690,8 @@ namespace RabbitMQ.Client.Impl
         private void LogCloseError(string error, Exception ex)
         {
             ESLog.Error(error, ex);
-            Log.CloseFailed(_config.Logger, error, ex);
+            // The event source and shutdown report keep the text as it is.
+            Log.CloseFailed(_config.Logger, _config.LogClientProvidedName, error.TrimEnd(':', ' '), ex);
 
             lock (_shutdownReport)
             {

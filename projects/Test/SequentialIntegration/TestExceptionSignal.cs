@@ -62,7 +62,7 @@ namespace Test.SequentialIntegration
         [InlineData("SpanEvent")]
         [InlineData("Log")]
         [InlineData("SpanEventAndLog")]
-        public async Task EveryFailingOperationFollowsTheExceptionSignal(string signalName)
+        public async Task EveryFailingOperationFollowsTheExceptionSignal_GH1992(string signalName)
         {
             var signal = (ExceptionSignal)Enum.Parse(typeof(ExceptionSignal), signalName);
             var stopped = new ConcurrentQueue<Activity>();
@@ -73,14 +73,8 @@ namespace Test.SequentialIntegration
                 ActivityStopped = stopped.Enqueue
             };
             ActivitySource.AddActivityListener(listener);
-            var records = new ConcurrentQueue<(string Name, Activity Activity)>();
-            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(new FakeLogCollector(), eventId =>
-            {
-                if (IsSpanRecord(eventId.Name))
-                {
-                    records.Enqueue((eventId.Name, Activity.Current));
-                }
-            });
+            var logs = new FakeLogCollector();
+            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
             ExceptionSignal previous = RabbitMQActivitySource.ExceptionSignal;
             RabbitMQActivitySource.ExceptionSignal = signal;
             try
@@ -94,6 +88,7 @@ namespace Test.SequentialIntegration
                 RabbitMQActivitySource.ExceptionSignal = previous;
             }
 
+            FakeLogRecord[] records = logs.GetSnapshot().Where(r => IsSpanRecord(r.Id.Name)).ToArray();
             Activity[] failed = stopped.Where(a => a.Status == ActivityStatusCode.Error).ToArray();
             foreach (string name in new[] { "tcp connection attempt", "connection attempt", "deliver", "publish" })
             {
@@ -109,23 +104,22 @@ namespace Test.SequentialIntegration
                 if (signal != ExceptionSignal.SpanEvent)
                 {
                     // Written with the failing span current, and only once.
-                    Assert.Single(records, r => ReferenceEquals(r.Activity, activity));
+                    Assert.Single(records, r => r.SpanId() == activity.SpanId.ToHexString());
                 }
             }
 
             if (signal == ExceptionSignal.SpanEvent)
             {
                 // Only the recovery record, which exists without the opt-in.
-                (string Name, Activity Activity) record = Assert.Single(records);
-                Assert.Equal("ConnectionRecoveryFailed", record.Name);
+                Assert.Equal("ConnectionRecoveryFailed", Assert.Single(records).Id.Name);
             }
             else
             {
-                Assert.Equal(failed.Length, records.Count);
-                Assert.Contains(records, r => r.Name == "messaging.send.exception");
-                Assert.Contains(records, r => r.Name == "messaging.process.exception");
-                Assert.Contains(records, r => r.Name == "rabbitmq.client.connection.exception");
-                Assert.Single(records, r => r.Name == "ConnectionRecoveryFailed");
+                Assert.Equal(failed.Length, records.Length);
+                Assert.Contains(records, r => r.Id.Name == "messaging.send.exception");
+                Assert.Contains(records, r => r.Id.Name == "messaging.process.exception");
+                Assert.Contains(records, r => r.Id.Name == "rabbitmq.client.connection.exception");
+                Assert.Single(records, r => r.Id.Name == "ConnectionRecoveryFailed");
             }
         }
 

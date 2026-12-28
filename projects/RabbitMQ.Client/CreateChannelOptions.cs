@@ -61,7 +61,7 @@ namespace RabbitMQ.Client
         private readonly ushort? _connectionConfigConsumerDispatchConcurrency;
         private readonly TimeSpan _connectionConfigContinuationTimeout;
         private readonly ConnectionTracingOptions? _connectionConfigTracingOptions;
-        private readonly ILogger? _connectionConfigLogger;
+        private readonly ILogger _connectionConfigLogger = NullLogger.Instance;
 
         /// <summary>
         /// Enable or disable publisher confirmations on this channel. Defaults to <c>false</c>
@@ -201,7 +201,7 @@ namespace RabbitMQ.Client
 
         internal ConnectionTracingOptions? TracingOptions => _connectionConfigTracingOptions;
 
-        internal ILogger Logger => _connectionConfigLogger ?? NullLogger.Instance;
+        internal ILogger Logger => _connectionConfigLogger;
 
         // A null source is channel 0 and CreateChannelAsync with no options. #2034 and the remarks
         // on this type carry why this copies rather than writing into the caller's instance.

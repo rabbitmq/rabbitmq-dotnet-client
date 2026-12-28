@@ -30,7 +30,9 @@
 //---------------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 
@@ -38,35 +40,40 @@ namespace Test
 {
     public static class FakeLogging
     {
-        public static ILoggerFactory CreateFactory(FakeLogCollector logs, Action<EventId> onLog = null,
-            LogLevel minimumLevel = LogLevel.Trace)
+        // Activity tracking records the current span as a scope on each record.
+        public static ILoggerFactory CreateFactory(FakeLogCollector logs, LogLevel minimumLevel = LogLevel.Trace)
         {
-            var providers = new ILoggerProvider[] { new FakeLoggerProvider(logs), new CallbackLoggerProvider(onLog) };
-            return new LoggerFactory(providers, new LoggerFilterOptions { MinLevel = minimumLevel });
+            return LoggerFactory.Create(builder => builder
+                .AddProvider(new FakeLoggerProvider(logs))
+                .SetMinimumLevel(minimumLevel)
+                .Configure(o => o.ActivityTrackingOptions = ActivityTrackingOptions.SpanId | ActivityTrackingOptions.TraceId));
         }
 
         public static int CountOf(this FakeLogCollector logs, string eventName) =>
             logs.GetSnapshot().Count(r => r.Id.Name == eventName);
-    }
 
-    // FakeLogger does not record ambient state such as Activity.Current.
-    public sealed class CallbackLoggerProvider : ILoggerProvider, ILogger
-    {
-        private readonly Action<EventId> _onLog;
-
-        public CallbackLoggerProvider(Action<EventId> onLog) => _onLog = onLog;
-
-        public ILogger CreateLogger(string categoryName) => this;
-
-        public IDisposable BeginScope<TState>(TState state) => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception,
-            Func<TState, Exception, string> formatter) => _onLog?.Invoke(eventId);
-
-        public void Dispose()
+        public static async Task WaitForAsync(this FakeLogCollector logs, string eventName, TimeSpan timeout)
         {
+            DateTime deadline = DateTime.UtcNow + timeout;
+            while (logs.CountOf(eventName) == 0)
+            {
+                if (DateTime.UtcNow > deadline)
+                {
+                    throw new TimeoutException($"{eventName} was not logged");
+                }
+
+                await Task.Delay(50);
+            }
         }
+
+        public static object Field(this FakeLogRecord record, string name) =>
+            record.StructuredState.Single(p => p.Key == name).Value;
+
+        public static string SpanId(this FakeLogRecord record) =>
+            record.Scopes.OfType<IEnumerable<KeyValuePair<string, object>>>()
+                .SelectMany(scope => scope)
+                .Where(p => p.Key == "SpanId")
+                .Select(p => p.Value.ToString())
+                .SingleOrDefault();
     }
 }

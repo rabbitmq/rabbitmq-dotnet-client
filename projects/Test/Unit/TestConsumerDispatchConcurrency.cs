@@ -34,6 +34,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client;
 using RabbitMQ.Client.ConsumerDispatching;
 using RabbitMQ.Client.Events;
@@ -175,7 +176,8 @@ namespace Test.Unit
                 requestedConnectionTimeout: TimeSpan.FromSeconds(30),
                 consumerDispatchConcurrency: consumerDispatchConcurrency,
                 tracingOptions: null,
-                frameHandlerFactoryAsync: (_, __) => throw new NotSupportedException("not connected in this test"));
+                frameHandlerFactoryAsync: (_, __) => throw new NotSupportedException("not connected in this test"),
+                logger: NullLogger.Instance);
 
         [Fact]
         public async Task ADeliveryOnACompletedWorkChannelIsDroppedNotThrown_GH1988()

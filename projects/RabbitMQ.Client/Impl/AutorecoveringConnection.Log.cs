@@ -40,52 +40,52 @@ namespace RabbitMQ.Client.Impl
         internal static partial class Log
         {
             [LoggerMessage(EventId = 200, EventName = "RecoveryStarted", Level = LogLevel.Information,
-                Message = "Performing automatic recovery")]
-            public static partial void RecoveryStarted(ILogger logger);
+                Message = "Performing automatic recovery of connection {ClientProvidedName}")]
+            public static partial void RecoveryStarted(ILogger logger, string clientProvidedName);
 
             [LoggerMessage(EventId = 201, EventName = "RecoverySucceeded", Level = LogLevel.Information,
-                Message = "Connection recovery completed")]
-            public static partial void RecoverySucceeded(ILogger logger);
+                Message = "Recovery of connection {ClientProvidedName} completed")]
+            public static partial void RecoverySucceeded(ILogger logger, string clientProvidedName);
 
             [LoggerMessage(EventId = 202, EventName = "RecoveryAborted", Level = LogLevel.Warning,
-                Message = "Connection delegate was manually closed. Aborted recovery")]
-            public static partial void RecoveryAborted(ILogger logger);
+                Message = "Connection {ClientProvidedName} delegate was manually closed. Aborted recovery")]
+            public static partial void RecoveryAborted(ILogger logger, string clientProvidedName);
 
             [LoggerMessage(EventId = 203, EventName = "RecoveryCancelled", Level = LogLevel.Information,
-                Message = "Connection recovery cancelled because the connection is closing")]
-            public static partial void RecoveryCancelled(ILogger logger);
+                Message = "Recovery of connection {ClientProvidedName} cancelled because the connection is closing")]
+            public static partial void RecoveryCancelled(ILogger logger, string clientProvidedName);
 
             [LoggerMessage(EventId = 204, EventName = "ConnectionRecoveryFailed", Level = LogLevel.Error,
                 Message = "Connection recovery exception")]
             public static partial void ConnectionRecoveryFailed(ILogger logger, Exception exception);
 
             [LoggerMessage(EventId = 205, EventName = "RecoveryAttemptFailed", Level = LogLevel.Error,
-                Message = "Exception when recovering connection. Will try again after retry interval")]
-            public static partial void RecoveryAttemptFailed(ILogger logger, Exception exception);
+                Message = "Exception when recovering connection {ClientProvidedName}. Will try again after retry interval")]
+            public static partial void RecoveryAttemptFailed(ILogger logger, string clientProvidedName, Exception exception);
 
             [LoggerMessage(EventId = 206, EventName = "RecoveryCleanupFailed", Level = LogLevel.Warning,
-                Message = "Exception when aborting previous auto recovery connection")]
-            public static partial void RecoveryCleanupFailed(ILogger logger, Exception exception);
+                Message = "Connection {ClientProvidedName} threw when aborting the previous auto recovery connection")]
+            public static partial void RecoveryCleanupFailed(ILogger logger, string clientProvidedName, Exception exception);
 
             [LoggerMessage(EventId = 207, EventName = "RecoveryLoopFailed", Level = LogLevel.Error,
-                Message = "Main recovery loop threw unexpected exception")]
-            public static partial void RecoveryLoopFailed(ILogger logger, Exception exception);
+                Message = "Main recovery loop of connection {ClientProvidedName} threw unexpected exception")]
+            public static partial void RecoveryLoopFailed(ILogger logger, string clientProvidedName, Exception exception);
 
             [LoggerMessage(EventId = 208, EventName = "RecoveryStopTimedOut", Level = LogLevel.Warning,
-                Message = "Timeout while trying to stop background recovery loop")]
-            public static partial void RecoveryStopTimedOut(ILogger logger);
+                Message = "Timeout while trying to stop the background recovery loop of connection {ClientProvidedName}")]
+            public static partial void RecoveryStopTimedOut(ILogger logger, string clientProvidedName);
 
             [LoggerMessage(EventId = 209, EventName = "TopologyRecoveryFailed", Level = LogLevel.Error,
-                Message = "Topology recovery exception")]
-            public static partial void TopologyRecoveryFailed(ILogger logger, Exception exception);
+                Message = "Topology recovery exception on connection {ClientProvidedName}")]
+            public static partial void TopologyRecoveryFailed(ILogger logger, string clientProvidedName, Exception exception);
 
             [LoggerMessage(EventId = 210, EventName = "TopologyRecoveryAbandoned", Level = LogLevel.Information,
-                Message = "Recovery of a topology entity was abandoned because the connection is closing")]
-            public static partial void TopologyRecoveryAbandoned(ILogger logger, Exception exception);
+                Message = "Recovery of a topology entity on connection {ClientProvidedName} was abandoned because the connection is closing")]
+            public static partial void TopologyRecoveryAbandoned(ILogger logger, string clientProvidedName, Exception exception);
 
             [LoggerMessage(EventId = 211, EventName = "TopologyRecoveryNotRetried", Level = LogLevel.Information,
-                Message = "Will not retry recovery because of {ExceptionType}: it's not a known problem with connectivity, ignoring it")]
-            public static partial void TopologyRecoveryNotRetried(ILogger logger, string? exceptionType, Exception exception);
+                Message = "Will not retry recovery on connection {ClientProvidedName} because of {ExceptionType}: it's not a known problem with connectivity, ignoring it")]
+            public static partial void TopologyRecoveryNotRetried(ILogger logger, string clientProvidedName, string? exceptionType, Exception exception);
         }
     }
 }

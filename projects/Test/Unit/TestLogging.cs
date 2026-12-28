@@ -56,54 +56,57 @@ namespace Test.Unit
             .ToArray();
 
         [Fact]
-        public void WithoutLoggerFactoryTheLoggerIsNullLogger()
+        public void WithoutLoggerFactoryTheLoggerIsNullLogger_GH357()
         {
             Assert.Null(new ConnectionFactory().LoggerFactory);
             Assert.Same(NullLogger.Instance, new CreateChannelOptions(false, false).Logger);
         }
 
-        // Users filter on these. Add new ones, never change or reuse one.
+        // Users filter on these. Once released, add new ones, never change or reuse one.
         [Fact]
-        public void EventIdsAndNamesAreStable()
+        public void EventIdsAndNamesAreStable_GH357()
         {
-            var expected = new Dictionary<int, string>
+            // HeartbeatMissed takes its level as an argument.
+            var expected = new (int, string, LogLevel)[]
             {
-                [100] = "ConnectionEstablished",
-                [101] = "ConnectionBlocked",
-                [102] = "ConnectionUnblocked",
-                [103] = "HeartbeatMissed",
-                [104] = "ConnectionClosedByBroker",
-                [105] = "ConnectionCloseFailed",
-                [106] = "LateChannelCloseReceived",
-                [107] = "LateChannelCloseOkReceived",
-                [108] = "LateFrameDiscarded",
-                [120] = "SocketWriteLoopFailed",
-                [130] = "BodyOwnerDisposeFailed",
-                [200] = "RecoveryStarted",
-                [201] = "RecoverySucceeded",
-                [202] = "RecoveryAborted",
-                [203] = "RecoveryCancelled",
-                [204] = "ConnectionRecoveryFailed",
-                [205] = "RecoveryAttemptFailed",
-                [206] = "RecoveryCleanupFailed",
-                [207] = "RecoveryLoopFailed",
-                [208] = "RecoveryStopTimedOut",
-                [209] = "TopologyRecoveryFailed",
-                [210] = "TopologyRecoveryAbandoned",
-                [211] = "TopologyRecoveryNotRetried",
-                [300] = "ChannelDisposeFailed",
-                [301] = "ChannelDeregistrationFailed",
-                [310] = "CancelOkFailed",
-                [400] = "ConsumerCallbackUnhandled",
-                [401] = "ChannelShutdownUnhandled",
-                [410] = "ConsumerWorkDiscarded",
-                [420] = "ConsumerDispatcherFailed",
-                [500] = "TracingContextExtractorFailed",
-                [501] = "ActivityStartFailed",
-                [502] = "ActivityStopFailed",
-                [510] = "messaging.send.exception",
-                [511] = "messaging.process.exception",
-                [512] = "rabbitmq.client.connection.exception"
+                (100, "ConnectionEstablished", LogLevel.Information),
+                (101, "ConnectionBlocked", LogLevel.Warning),
+                (102, "ConnectionUnblocked", LogLevel.Information),
+                (103, "HeartbeatMissed", LogLevel.None),
+                (104, "ConnectionClosedByBroker", LogLevel.Warning),
+                (105, "ConnectionCloseFailed", LogLevel.Error),
+                (106, "LateChannelCloseReceived", LogLevel.Debug),
+                (107, "LateChannelCloseOkReceived", LogLevel.Debug),
+                (108, "LateFrameDiscarded", LogLevel.Debug),
+                (109, "ConnectionReestablished", LogLevel.Information),
+                (120, "SocketWriteLoopFailed", LogLevel.Error),
+                (130, "BodyOwnerDisposeFailed", LogLevel.Error),
+                (200, "RecoveryStarted", LogLevel.Information),
+                (201, "RecoverySucceeded", LogLevel.Information),
+                (202, "RecoveryAborted", LogLevel.Warning),
+                (203, "RecoveryCancelled", LogLevel.Information),
+                (204, "ConnectionRecoveryFailed", LogLevel.Error),
+                (205, "RecoveryAttemptFailed", LogLevel.Error),
+                (206, "RecoveryCleanupFailed", LogLevel.Warning),
+                (207, "RecoveryLoopFailed", LogLevel.Error),
+                (208, "RecoveryStopTimedOut", LogLevel.Warning),
+                (209, "TopologyRecoveryFailed", LogLevel.Error),
+                (210, "TopologyRecoveryAbandoned", LogLevel.Information),
+                (211, "TopologyRecoveryNotRetried", LogLevel.Information),
+                (300, "ChannelDisposeFailed", LogLevel.Warning),
+                (301, "ChannelDeregistrationFailed", LogLevel.Warning),
+                (310, "CancelOkFailed", LogLevel.Error),
+                (400, "ConsumerCallbackUnhandled", LogLevel.Information),
+                (401, "ChannelShutdownUnhandled", LogLevel.Information),
+                (402, "DeliveryUnhandled", LogLevel.Warning),
+                (410, "ConsumerWorkDiscarded", LogLevel.Warning),
+                (420, "ConsumerDispatcherFailed", LogLevel.Warning),
+                (500, "TracingContextExtractorFailed", LogLevel.Error),
+                (501, "ActivityStartFailed", LogLevel.Error),
+                (502, "ActivityStopFailed", LogLevel.Error),
+                (510, "messaging.send.exception", LogLevel.Warning),
+                (511, "messaging.process.exception", LogLevel.Error),
+                (512, "rabbitmq.client.connection.exception", LogLevel.Warning),
             };
 
             LoggerMessageAttribute[] actual = s_logMethods
@@ -111,12 +114,12 @@ namespace Test.Unit
                 .OrderBy(a => a.EventId)
                 .ToArray();
 
-            Assert.Equal(expected.Select(e => (e.Key, e.Value)), actual.Select(a => (a.EventId, a.EventName!)));
-            Assert.Equal(expected.Count, expected.Values.Distinct().Count());
+            Assert.Equal(expected, actual.Select(a => (a.EventId, a.EventName!, a.Level)));
+            Assert.Equal(expected.Length, actual.Select(a => a.EventName).Distinct().Count());
         }
 
         [Fact]
-        public void LogMessagesKeepTheExceptionInstanceOutOfTheMessage()
+        public void LogMessagesKeepTheExceptionInstanceOutOfTheMessage_GH357()
         {
             var logs = new FakeLogCollector();
             using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
@@ -150,7 +153,7 @@ namespace Test.Unit
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void EventSourceEventsAreUnchangedWithAndWithoutLogger(bool withLogger)
+        public void EventSourceEventsAreUnchangedWithAndWithoutLogger_GH357(bool withLogger)
         {
             var logs = new FakeLogCollector();
             using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
@@ -169,6 +172,21 @@ namespace Test.Unit
             Assert.Equal(withLogger ? 1 : 0, logs.CountOf("ConsumerCallbackUnhandled"));
         }
 
+        [Fact]
+        public void UnhandledDeliveryIsAWarning_GH357()
+        {
+            var logs = new FakeLogCollector();
+            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
+            IAsyncBasicConsumer consumer = new FallbackConsumer(loggerFactory.CreateLogger("RabbitMQ.Client"));
+
+            consumer.HandleBasicDeliverAsync("tag", 7, false, "exchange", "key", new BasicProperties(), default);
+
+            FakeLogRecord entry = Assert.Single(logs.GetSnapshot());
+            Assert.Equal(LogLevel.Warning, entry.Level);
+            Assert.Equal("DeliveryUnhandled", entry.Id.Name);
+            Assert.Equal("tag", entry.Field("ConsumerTag"));
+        }
+
         [Theory]
         [InlineData(null, "SpanEvent")]
         [InlineData("", "SpanEvent")]
@@ -177,7 +195,7 @@ namespace Test.Unit
         [InlineData("logs", "Log")]
         [InlineData("LOGS", "Log")]
         [InlineData("logs/dup", "SpanEventAndLog")]
-        public void ExceptionSignalOptInIsParsed(string? value, string expected)
+        public void ExceptionSignalOptInIsParsed_GH1992(string? value, string expected)
         {
             Assert.Equal(expected, RabbitMQActivitySource.ParseExceptionSignal(value).ToString());
         }
@@ -191,13 +209,11 @@ namespace Test.Unit
         [InlineData("SpanEventAndLog", null, true, false)]
         [InlineData("Log", LogLevel.Error, true, false)]
         [InlineData("SpanEventAndLog", LogLevel.Error, true, false)]
-        public void SpanErrorFollowsTheExceptionSignal(string signal, LogLevel? minimumLevel, bool spanEvent,
+        public void SpanErrorFollowsTheExceptionSignal_GH1992(string signal, LogLevel? minimumLevel, bool spanEvent,
             bool logRecord)
         {
             var logs = new FakeLogCollector();
-            Activity? loggedIn = null;
-            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs, _ => loggedIn = Activity.Current,
-                minimumLevel ?? LogLevel.Trace);
+            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs, minimumLevel ?? LogLevel.Trace);
             ILogger logger = minimumLevel is null ? NullLogger.Instance : loggerFactory.CreateLogger("RabbitMQ.Client");
 
             // A publish record is a Warning, so an Error minimum disables it.
@@ -211,7 +227,7 @@ namespace Test.Unit
             if (logRecord)
             {
                 Assert.Same(exception, logs.LatestRecord.Exception);
-                Assert.Same(activity, loggedIn);
+                Assert.Equal(activity.SpanId.ToHexString(), logs.LatestRecord.SpanId());
             }
         }
 
@@ -219,7 +235,7 @@ namespace Test.Unit
         [InlineData("Send", LogLevel.Warning, "messaging.send.exception")]
         [InlineData("Process", LogLevel.Error, "messaging.process.exception")]
         [InlineData("Connection", LogLevel.Warning, "rabbitmq.client.connection.exception")]
-        public void SpanErrorRecordFollowsTheMessagingConventions(string name, LogLevel level, string eventName)
+        public void SpanErrorRecordFollowsTheMessagingConventions_GH1992(string name, LogLevel level, string eventName)
         {
             var record = (SpanExceptionRecord)typeof(SpanExceptionRecord).GetField(name)!.GetValue(null)!;
             var logs = new FakeLogCollector();
@@ -239,11 +255,10 @@ namespace Test.Unit
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void SpanErrorRecordIsWrittenWithTheFailingSpanCurrent(bool hasCurrent)
+        public void SpanErrorRecordIsWrittenWithTheFailingSpanCurrent_GH1992(bool hasCurrent)
         {
-            var loggedIn = new List<Activity?>();
-            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(new FakeLogCollector(),
-                _ => loggedIn.Add(Activity.Current));
+            var logs = new FakeLogCollector();
+            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
             using var spans = new Spans();
             Activity failing = spans.Start("failing");
             Activity.Current = null;
@@ -252,7 +267,7 @@ namespace Test.Unit
             WithSignal("Log", () => failing.SetActivityError(new InvalidOperationException(),
                 loggerFactory.CreateLogger("RabbitMQ.Client"), SpanExceptionRecord.Send));
 
-            Assert.Same(failing, Assert.Single(loggedIn));
+            Assert.Equal(failing.SpanId.ToHexString(), Assert.Single(logs.GetSnapshot()).SpanId());
             Assert.Same(current, Activity.Current);
         }
 
@@ -261,7 +276,7 @@ namespace Test.Unit
         [InlineData("Log", true, false)]
         [InlineData("Log", false, true)]
         [InlineData("SpanEventAndLog", true, true)]
-        public void AlreadyLoggedExceptionIsNotLoggedAgain(string signal, bool isLogged, bool spanEvent)
+        public void AlreadyLoggedExceptionIsNotLoggedAgain_GH1992(string signal, bool isLogged, bool spanEvent)
         {
             using var spans = new Spans();
             Activity activity = spans.Start("recovery");

@@ -52,7 +52,7 @@ namespace Test.Unit
     public class TestLoggingConnection
     {
         [Fact]
-        public async Task LogsEstablishedBlockedUnblockedAndMissedHeartbeats()
+        public async Task LogsEstablishedBlockedUnblockedAndMissedHeartbeats_GH357()
         {
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -61,14 +61,7 @@ namespace Test.Unit
             try
             {
                 var logs = new FakeLogCollector();
-                var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs, eventId =>
-                {
-                    if (eventId.Name == "ConnectionCloseFailed")
-                    {
-                        closed.TrySetResult(true);
-                    }
-                });
+                using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
                 var factory = new ConnectionFactory
                 {
                     LoggerFactory = loggerFactory,
@@ -80,8 +73,7 @@ namespace Test.Unit
                 };
 
                 await using IConnection connection = await factory.CreateConnectionAsync();
-                Assert.True(ReferenceEquals(closed.Task, await Task.WhenAny(closed.Task, Task.Delay(TimeSpan.FromSeconds(30)))),
-                    "no missed heartbeat was logged");
+                await logs.WaitForAsync("ConnectionCloseFailed", TimeSpan.FromSeconds(30));
 
                 string[] expected =
                 {
@@ -96,8 +88,10 @@ namespace Test.Unit
                 Assert.Equal(expected, logs.GetSnapshot().Select(r => r.Id.Name!).Take(expected.Length));
                 FakeLogRecord blocked = logs.GetSnapshot()[1];
                 Assert.Equal(LogLevel.Warning, blocked.Level);
-                Assert.Equal("Connection blocked by the broker: low on memory", blocked.Message);
+                Assert.Equal("Connection (unnamed) blocked by the broker: low on memory", blocked.Message);
                 Assert.Contains(new KeyValuePair<string, string?>("Reason", "low on memory"), blocked.StructuredState!);
+                Assert.Equal(new[] { LogLevel.Debug, LogLevel.Warning, LogLevel.Warning },
+                    logs.GetSnapshot().Where(r => r.Id.Name == "HeartbeatMissed").Select(r => r.Level).Take(3));
                 Assert.DoesNotContain(logs.GetSnapshot(), r => r.Message.Contains("secret-password"));
             }
             finally

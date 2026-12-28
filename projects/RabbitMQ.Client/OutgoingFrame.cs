@@ -34,6 +34,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using static RabbitMQ.Client.Impl.Framing;
 
 namespace RabbitMQ.Client
@@ -125,9 +126,9 @@ namespace RabbitMQ.Client
             }
         }
 
-        public void Dispose() => Dispose(null);
+        public void Dispose() => Dispose(NullLogger.Instance);
 
-        internal void Dispose(ILogger? logger)
+        internal void Dispose(ILogger logger)
         {
             byte[]? array = _methodAndHeaderArray;
             _methodAndHeaderArray = null;

@@ -36,6 +36,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
@@ -88,7 +89,7 @@ namespace RabbitMQ.Client.Impl
         public Connection Connection { get; }
 
         // Some tests build a session without a connection.
-        private ILogger? BodyOwnerLogger => ((Connection?)Connection)?.Logger;
+        private ILogger Logger => ((Connection?)Connection)?.Logger ?? NullLogger.Instance;
 
         public bool ServerAcceptsConsumerCancelOk => Connection.ServerAcceptsConsumerCancelOk;
 
@@ -148,7 +149,7 @@ namespace RabbitMQ.Client.Impl
         {
             if (!IsOpen && cmd.ProtocolCommandId != ProtocolCommandId.ChannelCloseOk)
             {
-                BodyOwner.Dispose(bodyOwner, BodyOwnerLogger);
+                BodyOwner.Dispose(bodyOwner, Logger);
                 ThrowAlreadyClosedException();
             }
 
@@ -173,11 +174,11 @@ namespace RabbitMQ.Client.Impl
             {
                 if (bytes.Size == 0)
                 {
-                    BodyOwner.Dispose(bodyOwner, BodyOwnerLogger);
+                    BodyOwner.Dispose(bodyOwner, Logger);
                 }
                 else
                 {
-                    bytes.Dispose(Connection.Logger);
+                    bytes.Dispose(Logger);
                 }
                 throw;
             }
@@ -189,7 +190,7 @@ namespace RabbitMQ.Client.Impl
         {
             if (!IsOpen && cmd.ProtocolCommandId != ProtocolCommandId.ChannelCloseOk)
             {
-                BodyOwner.Dispose(bodyOwner, BodyOwnerLogger);
+                BodyOwner.Dispose(bodyOwner, Logger);
                 ThrowAlreadyClosedException();
             }
 
@@ -204,11 +205,11 @@ namespace RabbitMQ.Client.Impl
             {
                 if (bytes.Size == 0)
                 {
-                    BodyOwner.Dispose(bodyOwner, BodyOwnerLogger);
+                    BodyOwner.Dispose(bodyOwner, Logger);
                 }
                 else
                 {
-                    bytes.Dispose(Connection.Logger);
+                    bytes.Dispose(Logger);
                 }
                 throw;
             }

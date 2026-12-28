@@ -36,6 +36,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading.RateLimiting;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using Xunit;
@@ -307,7 +308,8 @@ namespace Test.Unit
                 requestedConnectionTimeout: TimeSpan.FromSeconds(30),
                 consumerDispatchConcurrency: consumerDispatchConcurrency,
                 tracingOptions: tracingOptions,
-                frameHandlerFactoryAsync: (_, _) => throw new NotSupportedException("not connected in this test"));
+                frameHandlerFactoryAsync: (_, _) => throw new NotSupportedException("not connected in this test"),
+                logger: NullLogger.Instance);
         }
     }
 }

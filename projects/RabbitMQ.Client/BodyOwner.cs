@@ -38,7 +38,7 @@ namespace RabbitMQ.Client
     {
         // The caller has already handed over bodyOwner, so rejecting an argument disposes it. #2101.
         internal static void DisposeOwnerAndThrowIfNull(object? argument, IDisposable? bodyOwner, string paramName,
-            ILogger? logger = null)
+            ILogger logger)
         {
             if (argument is null)
             {
@@ -47,7 +47,7 @@ namespace RabbitMQ.Client
             }
         }
 
-        internal static void Dispose(IDisposable? bodyOwner, ILogger? logger = null)
+        internal static void Dispose(IDisposable? bodyOwner, ILogger logger)
         {
             try
             {
@@ -59,10 +59,7 @@ namespace RabbitMQ.Client
                 try
                 {
                     Logging.ESLog.Error("A message body owner threw from Dispose.", ex);
-                    if (logger is not null)
-                    {
-                        Log.BodyOwnerDisposeFailed(logger, ex);
-                    }
+                    Log.BodyOwnerDisposeFailed(logger, ex);
                 }
                 catch
                 {

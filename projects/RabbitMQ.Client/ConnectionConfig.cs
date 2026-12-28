@@ -34,7 +34,6 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client.Impl;
 
 namespace RabbitMQ.Client
@@ -160,6 +159,10 @@ namespace RabbitMQ.Client
 
         internal readonly ILogger Logger;
 
+        internal string LogClientProvidedName => ToLogName(ClientProvidedName);
+
+        internal static string ToLogName(string? clientProvidedName) => clientProvidedName ?? "(unnamed)";
+
         internal ConnectionConfig(string virtualHost, string userName, string password,
             ICredentialsProvider? credentialsProvider,
             IEnumerable<IAuthMechanismFactory> authMechanisms,
@@ -169,7 +172,7 @@ namespace RabbitMQ.Client
             TimeSpan networkRecoveryInterval, TimeSpan heartbeatInterval, TimeSpan continuationTimeout, TimeSpan handshakeContinuationTimeout, TimeSpan requestedConnectionTimeout,
             ushort consumerDispatchConcurrency, ConnectionTracingOptions? tracingOptions,
             Func<AmqpTcpEndpoint, CancellationToken, Task<IFrameHandler>> frameHandlerFactoryAsync,
-            ILogger? logger = null)
+            ILogger logger)
         {
             VirtualHost = virtualHost;
             UserName = userName;
@@ -192,7 +195,7 @@ namespace RabbitMQ.Client
             ConsumerDispatchConcurrency = consumerDispatchConcurrency;
             TracingOptions = tracingOptions;
             FrameHandlerFactoryAsync = frameHandlerFactoryAsync;
-            Logger = logger ?? NullLogger.Instance;
+            Logger = logger;
         }
     }
 }

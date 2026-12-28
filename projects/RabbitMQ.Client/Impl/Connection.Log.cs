@@ -40,40 +40,44 @@ namespace RabbitMQ.Client.Impl
         internal static partial class Log
         {
             [LoggerMessage(EventId = 100, EventName = "ConnectionEstablished", Level = LogLevel.Information,
-                Message = "Connection established to {Host}:{Port}")]
-            public static partial void Established(ILogger logger, string host, int port);
+                Message = "Connection {ClientProvidedName} established to {Host}:{Port}")]
+            public static partial void Established(ILogger logger, string clientProvidedName, string host, int port);
 
             [LoggerMessage(EventId = 101, EventName = "ConnectionBlocked", Level = LogLevel.Warning,
-                Message = "Connection blocked by the broker: {Reason}")]
-            public static partial void Blocked(ILogger logger, string reason);
+                Message = "Connection {ClientProvidedName} blocked by the broker: {Reason}")]
+            public static partial void Blocked(ILogger logger, string clientProvidedName, string reason);
 
             [LoggerMessage(EventId = 102, EventName = "ConnectionUnblocked", Level = LogLevel.Information,
-                Message = "Connection unblocked by the broker")]
-            public static partial void Unblocked(ILogger logger);
+                Message = "Connection {ClientProvidedName} unblocked by the broker")]
+            public static partial void Unblocked(ILogger logger, string clientProvidedName);
 
-            [LoggerMessage(EventId = 103, EventName = "HeartbeatMissed", Level = LogLevel.Warning,
-                Message = "Missed {MissedHeartbeats} consecutive heartbeats")]
-            public static partial void HeartbeatMissed(ILogger logger, int missedHeartbeats);
+            [LoggerMessage(EventId = 103, EventName = "HeartbeatMissed",
+                Message = "Connection {ClientProvidedName} missed {MissedHeartbeats} consecutive heartbeats")]
+            public static partial void HeartbeatMissed(ILogger logger, LogLevel level, string clientProvidedName, int missedHeartbeats);
 
             [LoggerMessage(EventId = 104, EventName = "ConnectionClosedByBroker", Level = LogLevel.Warning,
-                Message = "Connection closed by the broker: {ReplyCode} {ReplyText}")]
-            public static partial void ClosedByBroker(ILogger logger, ushort replyCode, string replyText);
+                Message = "Connection {ClientProvidedName} closed by the broker: {ReplyCode} {ReplyText}")]
+            public static partial void ClosedByBroker(ILogger logger, string clientProvidedName, ushort replyCode, string replyText);
 
             [LoggerMessage(EventId = 105, EventName = "ConnectionCloseFailed", Level = LogLevel.Error,
-                Message = "Connection closing or failed: {Reason}")]
-            public static partial void CloseFailed(ILogger logger, string reason, Exception? exception);
+                Message = "Connection {ClientProvidedName} closing or failed: {Reason}")]
+            public static partial void CloseFailed(ILogger logger, string clientProvidedName, string reason, Exception? exception);
 
-            [LoggerMessage(EventId = 106, EventName = "LateChannelCloseReceived", Level = LogLevel.Information,
-                Message = "Received channel.close for channel {ChannelNumber} after its session was removed; sending channel.close-ok")]
-            public static partial void LateChannelCloseReceived(ILogger logger, int channelNumber);
+            [LoggerMessage(EventId = 106, EventName = "LateChannelCloseReceived", Level = LogLevel.Debug,
+                Message = "Connection {ClientProvidedName} received channel.close for channel {ChannelNumber} after its session was removed; sending channel.close-ok")]
+            public static partial void LateChannelCloseReceived(ILogger logger, string clientProvidedName, int channelNumber);
 
-            [LoggerMessage(EventId = 107, EventName = "LateChannelCloseOkReceived", Level = LogLevel.Information,
-                Message = "Received late channel.close-ok for channel {ChannelNumber}; releasing reserved channel number")]
-            public static partial void LateChannelCloseOkReceived(ILogger logger, int channelNumber);
+            [LoggerMessage(EventId = 107, EventName = "LateChannelCloseOkReceived", Level = LogLevel.Debug,
+                Message = "Connection {ClientProvidedName} received late channel.close-ok for channel {ChannelNumber}; releasing reserved channel number")]
+            public static partial void LateChannelCloseOkReceived(ILogger logger, string clientProvidedName, int channelNumber);
 
-            [LoggerMessage(EventId = 108, EventName = "LateFrameDiscarded", Level = LogLevel.Information,
-                Message = "Discarding frame type {FrameType} for channel {ChannelNumber} after its session was removed")]
-            public static partial void LateFrameDiscarded(ILogger logger, FrameType frameType, int channelNumber);
+            [LoggerMessage(EventId = 108, EventName = "LateFrameDiscarded", Level = LogLevel.Debug,
+                Message = "Connection {ClientProvidedName} discarded frame type {FrameType} for channel {ChannelNumber} after its session was removed")]
+            public static partial void LateFrameDiscarded(ILogger logger, string clientProvidedName, FrameType frameType, int channelNumber);
+
+            [LoggerMessage(EventId = 109, EventName = "ConnectionReestablished", Level = LogLevel.Information,
+                Message = "Connection {ClientProvidedName} re-established to {Host}:{Port} by automatic recovery")]
+            public static partial void Reestablished(ILogger logger, string clientProvidedName, string host, int port);
         }
     }
 }

@@ -34,6 +34,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client.Impl;
 
 namespace RabbitMQ.Client
@@ -101,8 +102,8 @@ namespace RabbitMQ.Client
             CancellationToken cancellationToken = default)
             where T : IReadOnlyBasicProperties, IAmqpHeader
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel));
-            BodyOwner.DisposeOwnerAndThrowIfNull(addr, null, nameof(addr));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel), NullLogger.Instance);
+            BodyOwner.DisposeOwnerAndThrowIfNull(addr, null, nameof(addr), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: addr.ExchangeName, routingKey: addr.RoutingKey,
                 mandatory: false, basicProperties: basicProperties, body: body,
                 cancellationToken);
@@ -130,8 +131,8 @@ namespace RabbitMQ.Client
             CancellationToken cancellationToken = default)
             where T : IReadOnlyBasicProperties, IAmqpHeader
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
-            BodyOwner.DisposeOwnerAndThrowIfNull(addr, bodyOwner, nameof(addr));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel), NullLogger.Instance);
+            BodyOwner.DisposeOwnerAndThrowIfNull(addr, bodyOwner, nameof(addr), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: addr.ExchangeName, routingKey: addr.RoutingKey,
                 mandatory: false, basicProperties: basicProperties, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
@@ -156,7 +157,7 @@ namespace RabbitMQ.Client
             ReadOnlyMemory<byte> body,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body,
                 cancellationToken);
@@ -183,7 +184,7 @@ namespace RabbitMQ.Client
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
@@ -208,7 +209,7 @@ namespace RabbitMQ.Client
             ReadOnlyMemory<byte> body,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body,
                 cancellationToken);
@@ -235,7 +236,7 @@ namespace RabbitMQ.Client
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
@@ -262,7 +263,7 @@ namespace RabbitMQ.Client
             ReadOnlyMemory<byte> body,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body,
                 cancellationToken);
@@ -291,7 +292,7 @@ namespace RabbitMQ.Client
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
@@ -318,7 +319,7 @@ namespace RabbitMQ.Client
             ReadOnlyMemory<byte> body,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, null, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body,
                 cancellationToken);
@@ -347,7 +348,7 @@ namespace RabbitMQ.Client
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
@@ -376,8 +377,8 @@ namespace RabbitMQ.Client
             CancellationToken cancellationToken = default)
             where T : IReadOnlyBasicProperties, IAmqpHeader
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
-            BodyOwner.DisposeOwnerAndThrowIfNull(addr, bodyOwner, nameof(addr));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel), NullLogger.Instance);
+            BodyOwner.DisposeOwnerAndThrowIfNull(addr, bodyOwner, nameof(addr), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: addr.ExchangeName, routingKey: addr.RoutingKey,
                 mandatory: false, basicProperties: basicProperties, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
@@ -405,7 +406,7 @@ namespace RabbitMQ.Client
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
@@ -435,7 +436,7 @@ namespace RabbitMQ.Client
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
@@ -463,7 +464,7 @@ namespace RabbitMQ.Client
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: false, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);
@@ -493,7 +494,7 @@ namespace RabbitMQ.Client
             IDisposable? bodyOwner,
             CancellationToken cancellationToken = default)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel));
+            BodyOwner.DisposeOwnerAndThrowIfNull(channel, bodyOwner, nameof(channel), NullLogger.Instance);
             return channel.BasicPublishAsync(exchange: exchange, routingKey: routingKey,
                 mandatory: mandatory, basicProperties: EmptyBasicProperty.Empty, body: body, bodyOwner: bodyOwner,
                 cancellationToken);

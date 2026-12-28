@@ -64,7 +64,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
             IReadOnlyBasicProperties properties, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
         {
             ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicDeliverAsync)} for tag {consumerTag}");
-            Log.ConsumerCallbackUnhandled(_logger, nameof(IAsyncBasicConsumer.HandleBasicDeliverAsync), consumerTag);
+            Log.DeliveryUnhandled(_logger, consumerTag, deliveryTag);
             return Task.CompletedTask;
         }
 
@@ -84,6 +84,10 @@ namespace RabbitMQ.Client.ConsumerDispatching
             [LoggerMessage(EventId = 401, EventName = "ChannelShutdownUnhandled", Level = LogLevel.Information,
                 Message = "Unhandled {Callback}")]
             public static partial void ChannelShutdownUnhandled(ILogger logger, string callback);
+
+            [LoggerMessage(EventId = 402, EventName = "DeliveryUnhandled", Level = LogLevel.Warning,
+                Message = "Unhandled delivery {DeliveryTag} for consumer tag {ConsumerTag}; no consumer processes it")]
+            public static partial void DeliveryUnhandled(ILogger logger, string consumerTag, ulong deliveryTag);
         }
     }
 }

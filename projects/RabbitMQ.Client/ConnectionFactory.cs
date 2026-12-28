@@ -40,6 +40,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
 using RabbitMQ.Client.Impl;
@@ -692,7 +693,7 @@ namespace RabbitMQ.Client
 
         private ConnectionConfig CreateConfig(string? clientProvidedName)
         {
-            ILogger? logger = LoggerFactory?.CreateLogger("RabbitMQ.Client");
+            ILogger logger = LoggerFactory?.CreateLogger("RabbitMQ.Client") ?? NullLogger.Instance;
             return new ConnectionConfig(
                 VirtualHost,
                 UserName,
@@ -714,16 +715,17 @@ namespace RabbitMQ.Client
                 RequestedConnectionTimeout,
                 ConsumerDispatchConcurrency,
                 TracingOptions?.Copy(),
-                (endpoint, cancellationToken) => CreateFrameHandlerAsync(endpoint, cancellationToken, logger),
+                (endpoint, cancellationToken) => CreateFrameHandlerAsync(endpoint, cancellationToken, logger,
+                    ConnectionConfig.ToLogName(clientProvidedName)),
                 logger);
         }
 
         internal async Task<IFrameHandler> CreateFrameHandlerAsync(
-            AmqpTcpEndpoint endpoint, CancellationToken cancellationToken, ILogger? logger = null)
+            AmqpTcpEndpoint endpoint, CancellationToken cancellationToken, ILogger logger, string clientProvidedName)
         {
             cancellationToken.ThrowIfCancellationRequested();
             SocketFrameHandler frameHandler = await SocketFrameHandler
-                .CreateAsync(endpoint, SocketFactory, RequestedConnectionTimeout, cancellationToken, logger)
+                .CreateAsync(endpoint, SocketFactory, RequestedConnectionTimeout, cancellationToken, logger, clientProvidedName)
                 .ConfigureAwait(false);
             return ConfigureFrameHandler(frameHandler);
         }

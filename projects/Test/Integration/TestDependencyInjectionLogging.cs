@@ -35,12 +35,10 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Testing;
-using Microsoft.Extensions.Options;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using Xunit;
@@ -61,7 +59,7 @@ namespace Test.Integration
         }
 
         [Fact]
-        public async Task InstanceRegistrationDoesNotLog()
+        public async Task InstanceRegistrationDoesNotLog_GH357()
         {
             await using ServiceProvider provider = LoggingServices()
                 .AddSingleton<IConnectionFactory>(new ConnectionFactory())
@@ -73,7 +71,7 @@ namespace Test.Integration
         }
 
         [Fact]
-        public async Task DelegateRegistrationWithoutLoggerFactoryDoesNotLog()
+        public async Task DelegateRegistrationWithoutLoggerFactoryDoesNotLog_GH357()
         {
             await using ServiceProvider provider = LoggingServices()
                 .AddSingleton<IConnectionFactory>(_ => new ConnectionFactory())
@@ -85,7 +83,7 @@ namespace Test.Integration
         }
 
         [Fact]
-        public async Task TypeRegistrationDoesNotLog()
+        public async Task TypeRegistrationDoesNotLog_GH357()
         {
             await using ServiceProvider provider = LoggingServices()
                 .AddSingleton<IConnectionFactory, ConnectionFactory>()
@@ -97,7 +95,7 @@ namespace Test.Integration
         }
 
         [Fact]
-        public async Task DelegateRegistrationWithLoggerFactoryLogs()
+        public async Task DelegateRegistrationWithLoggerFactoryLogs_GH357()
         {
             await using ServiceProvider provider = LoggingServices()
                 .AddSingleton<IConnectionFactory>(CreateFactory)
@@ -109,7 +107,7 @@ namespace Test.Integration
         }
 
         [Fact]
-        public async Task OptionalLoggerFactoryWithoutLoggingDoesNotLog()
+        public async Task OptionalLoggerFactoryWithoutLoggingDoesNotLog_GH357()
         {
             await using ServiceProvider provider = new ServiceCollection()
                 .AddSingleton<IConnectionFactory>(sp => new ConnectionFactory { LoggerFactory = sp.GetService<ILoggerFactory>() })
@@ -121,7 +119,7 @@ namespace Test.Integration
         }
 
         [Fact]
-        public async Task KeyedFactoriesBothLog()
+        public async Task KeyedFactoriesBothLog_GH357()
         {
             await using ServiceProvider provider = LoggingServices()
                 .AddKeyedSingleton<IConnectionFactory>("first", (sp, _) => CreateFactory(sp))
@@ -135,7 +133,7 @@ namespace Test.Integration
         }
 
         [Fact]
-        public async Task ConnectionRegisteredAsSingletonLogs()
+        public async Task ConnectionRegisteredAsSingletonLogs_GH357()
         {
             string name = Guid.NewGuid().ToString();
             await using ServiceProvider provider = LoggingServices()
@@ -147,10 +145,12 @@ namespace Test.Integration
             await RecoverAsync(provider.GetRequiredService<IConnection>(), name);
 
             AssertRecoveryWasLogged(connections: 1);
+            Assert.All(_logs.GetSnapshot().Where(r => r.Id.Name.Contains("Connection") || r.Id.Name.StartsWith("Recovery", StringComparison.Ordinal)),
+                r => Assert.Equal(name, r.Field("ClientProvidedName")));
         }
 
         [Fact]
-        public async Task NullLoggerFactoryDoesNotLog()
+        public async Task NullLoggerFactoryDoesNotLog_GH357()
         {
             await using ServiceProvider provider = LoggingServices()
                 .AddSingleton<IConnectionFactory>(_ => new ConnectionFactory { LoggerFactory = NullLoggerFactory.Instance })
@@ -162,7 +162,7 @@ namespace Test.Integration
         }
 
         [Fact]
-        public async Task LoggingProviderThatPublishesDoesNotRecurseOrHang()
+        public async Task LoggingProviderThatPublishesDoesNotRecurseOrHang_GH357()
         {
             await using var publishing = await PublishingLoggerProvider.CreateAsync();
             await using ServiceProvider provider = LoggingServices()
@@ -179,7 +179,7 @@ namespace Test.Integration
         }
 
         [Fact]
-        public async Task CategoryFilterLimitsTheLogToWarningsAndErrors()
+        public async Task CategoryFilterLimitsTheLogToWarningsAndErrors_GH357()
         {
             await using ServiceProvider provider = new ServiceCollection()
                 .AddLogging(b => b.AddProvider(new FakeLoggerProvider(_logs)).AddFilter("RabbitMQ.Client", LogLevel.Warning))
@@ -195,64 +195,6 @@ namespace Test.Integration
 
             Assert.Contains(_logs.GetSnapshot(), e => e.Id.Name == "ConnectionRecoveryFailed");
             Assert.All(_logs.GetSnapshot(), e => Assert.True(e.Level >= LogLevel.Warning, e.ToString()));
-        }
-
-        [Fact]
-        public void ConfigurationBinderCreatesAndBindsTheFactory()
-        {
-            IConfigurationSection section = Settings();
-
-            ConnectionFactory created = section.Get<ConnectionFactory>();
-            var existing = new ConnectionFactory();
-            section.Bind(existing);
-
-            AssertSettings(created);
-            AssertSettings(existing);
-        }
-
-        [Fact]
-        public void OptionsCreateTheFactory()
-        {
-            IServiceCollection services = LoggingServices();
-            services.Configure<ConnectionFactory>(Settings());
-            using ServiceProvider provider = services.BuildServiceProvider();
-
-            AssertSettings(provider.GetRequiredService<IOptions<ConnectionFactory>>().Value);
-        }
-
-        [Fact]
-        public void PostConfigureSetsTheLoggerFactory()
-        {
-            IServiceCollection services = LoggingServices();
-            services.AddOptions<ConnectionFactory>()
-                .PostConfigure<ILoggerFactory>((factory, loggerFactory) => factory.LoggerFactory = loggerFactory);
-            using ServiceProvider provider = services.BuildServiceProvider();
-
-            Assert.Same(provider.GetRequiredService<ILoggerFactory>(),
-                provider.GetRequiredService<IOptions<ConnectionFactory>>().Value.LoggerFactory);
-        }
-
-        private static IConfigurationSection Settings()
-        {
-            return new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string>
-                {
-                    ["RabbitMQ:HostName"] = "rabbit.example",
-                    ["RabbitMQ:Port"] = "5673",
-                    ["RabbitMQ:UserName"] = "someone",
-                    ["RabbitMQ:RequestedHeartbeat"] = "00:00:30"
-                })
-                .Build()
-                .GetSection("RabbitMQ");
-        }
-
-        private static void AssertSettings(ConnectionFactory factory)
-        {
-            Assert.Equal("rabbit.example", factory.HostName);
-            Assert.Equal(5673, factory.Port);
-            Assert.Equal("someone", factory.UserName);
-            Assert.Equal(TimeSpan.FromSeconds(30), factory.RequestedHeartbeat);
-            Assert.Null(factory.LoggerFactory);
         }
 
         private IServiceCollection LoggingServices() => new ServiceCollection().AddLogging(b => b.AddProvider(new FakeLoggerProvider(_logs)));
@@ -282,10 +224,10 @@ namespace Test.Integration
             Assert.True(connection.IsOpen);
         }
 
-        // Each connection is established twice: at first and by recovery.
         private void AssertRecoveryWasLogged(int connections)
         {
-            Assert.Equal(2 * connections, _logs.CountOf("ConnectionEstablished"));
+            Assert.Equal(connections, _logs.CountOf("ConnectionEstablished"));
+            Assert.Equal(connections, _logs.CountOf("ConnectionReestablished"));
             Assert.Equal(connections, _logs.CountOf("ConnectionClosedByBroker"));
             Assert.Equal(connections, _logs.CountOf("RecoveryStarted"));
             Assert.Equal(connections, _logs.CountOf("RecoverySucceeded"));

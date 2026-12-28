@@ -41,6 +41,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Framing;
 using RabbitMQ.Client.Impl;
@@ -61,7 +62,8 @@ namespace Test.Unit
                 var endpoint = new AmqpTcpEndpoint(IPAddress.Loopback.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port);
                 Task<TcpClient> accept = listener.AcceptTcpClientAsync();
                 SocketFrameHandler frameHandler = await SocketFrameHandler.CreateAsync(endpoint,
-                    ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None);
+                    ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None,
+                    NullLogger.Instance, "test");
                 using TcpClient peer = await accept;
                 try
                 {
@@ -117,7 +119,8 @@ namespace Test.Unit
                 var endpoint = new AmqpTcpEndpoint(IPAddress.Loopback.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port);
                 Task<TcpClient> accept = listener.AcceptTcpClientAsync();
                 SocketFrameHandler frameHandler = await SocketFrameHandler.CreateAsync(endpoint,
-                    ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None);
+                    ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None,
+                    NullLogger.Instance, "test");
                 using TcpClient peer = await accept;
                 await frameHandler.CloseAsync(CancellationToken.None);
 
@@ -143,7 +146,8 @@ namespace Test.Unit
                 var endpoint = new AmqpTcpEndpoint(IPAddress.Loopback.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port);
                 Task<TcpClient> accept = listener.AcceptTcpClientAsync();
                 SocketFrameHandler handler = await SocketFrameHandler.CreateAsync(endpoint,
-                    ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None);
+                    ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None,
+                    NullLogger.Instance, "test");
                 using TcpClient peer = await accept;
                 try
                 {
@@ -213,7 +217,8 @@ namespace Test.Unit
                 var endpoint = new AmqpTcpEndpoint(IPAddress.Loopback.ToString(), ((IPEndPoint)listener.LocalEndpoint).Port);
                 Task<TcpClient> accept = listener.AcceptTcpClientAsync();
                 SocketFrameHandler handler = await SocketFrameHandler.CreateAsync(endpoint,
-                    ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None);
+                    ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None,
+                    NullLogger.Instance, "test");
                 using TcpClient peer = await accept;
                 int localPort = handler.LocalPort;
                 int remotePort = handler.RemotePort;
@@ -238,7 +243,7 @@ namespace Test.Unit
             var failure = new ThrowingMessageException();
             var owner = new ThrowingOwner(failure);
 
-            BodyOwner.Dispose(owner);
+            BodyOwner.Dispose(owner, NullLogger.Instance);
 
             Assert.True(failure.MessageRead);
             Assert.Equal(1, owner.DisposeCount);
