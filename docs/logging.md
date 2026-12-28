@@ -29,7 +29,7 @@ The `messaging.*` event names follow an OpenTelemetry convention in Development 
 | 102 | `ConnectionUnblocked` | Information | `ConnectionNumber`, `ClientProvidedName` | The broker unblocks the connection. |
 | 103 | `HeartbeatMissed` | Debug for the first miss in a row, Warning for the second | `ConnectionNumber`, `ClientProvidedName`, `MissedHeartbeats` | A heartbeat interval passes without anything arriving. The third miss in a row writes 110. |
 | 104 | `ConnectionClosedByBroker` | Warning | `ConnectionNumber`, `ClientProvidedName`, `ReplyCode`, `ReplyText`, `ClassId`, `MethodId` | The broker sends `connection.close`. |
-| 105 | `ConnectionFailed` | Error, or Debug after 110 or 120 reported the cause | `ConnectionNumber`, `ClientProvidedName`, exception | The connection fails, or does not close cleanly, for a reason without its own event. |
+| 105 | `ConnectionFailed` | Error, or Debug when another event reported the cause | `ConnectionNumber`, `ClientProvidedName`, exception | The connection fails, or does not close cleanly, for a reason without its own event. |
 | 106 | `LateChannelCloseReceived` | Debug | `ConnectionNumber`, `ClientProvidedName`, `ChannelNumber` | `channel.close` arrives for a channel that is already gone. |
 | 107 | `LateChannelCloseOkReceived` | Debug | `ConnectionNumber`, `ClientProvidedName`, `ChannelNumber` | A late `channel.close-ok` releases a channel number. |
 | 108 | `LateFrameDiscarded` | Debug | `ConnectionNumber`, `ClientProvidedName`, `FrameType`, `ChannelNumber` | A frame for a channel that is already gone is discarded. |

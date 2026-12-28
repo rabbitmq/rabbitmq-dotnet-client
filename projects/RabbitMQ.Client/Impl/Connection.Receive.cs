@@ -287,6 +287,8 @@ namespace RabbitMQ.Client.Impl
             string message = reason.GetLogMessage();
             if (false == SetCloseReason(reason))
             {
+                // Unless the application is closing, what ended the connection is already reported.
+                isReported |= CloseReason!.Initiator != ShutdownInitiator.Application;
                 LogCloseError(isReported ? Log.FailedFollowUp : Log.Failed,
                     $"unexpected main loop exception while closing: {message}", reason.Exception!);
                 return;
