@@ -239,7 +239,7 @@ namespace RabbitMQ.Client.Impl
             _recordedQueues[queue.Name] = queue;
         }
 
-        internal async ValueTask DeleteRecordedQueueAsync(string queueName,
+        internal async ValueTask DeleteRecordedQueueAsync(string queueName, bool deleteConsumers,
             bool recordedEntitiesSemaphoreHeld, CancellationToken cancellationToken)
         {
             if (_disposed)
@@ -269,6 +269,14 @@ namespace RabbitMQ.Client.Impl
 
             async ValueTask DoDeleteRecordedQueueAsync(string queueName, CancellationToken cancellationToken)
             {
+                if (deleteConsumers)
+                {
+                    foreach (RecordedConsumer consumer in _recordedConsumers.Values.Where(c => c.Queue == queueName).ToArray())
+                    {
+                        DoDeleteRecordedConsumer(consumer.ConsumerTag);
+                    }
+                }
+
                 _recordedQueues.Remove(queueName);
 
                 // find bindings that need removal, check if some auto-delete exchanges might need the same

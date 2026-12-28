@@ -636,7 +636,10 @@ namespace RabbitMQ.Client.Impl
         {
             uint result = await InnerChannel.QueueDeleteAsync(queue, ifUnused, ifEmpty, noWait, cancellationToken)
                 .ConfigureAwait(false);
-            await _connection.DeleteRecordedQueueAsync(queue, recordedEntitiesSemaphoreHeld: false, cancellationToken)
+            // The broker can refuse a conditional delete, and with noWait the client does not hear of it.
+            bool mayBeRefused = noWait && (ifUnused || ifEmpty);
+            await _connection.DeleteRecordedQueueAsync(queue, deleteConsumers: false == mayBeRefused,
+                recordedEntitiesSemaphoreHeld: false, cancellationToken)
                 .ConfigureAwait(false);
             return result;
         }
