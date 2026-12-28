@@ -318,17 +318,21 @@ Nothing in the .NET stack supports this yet, verified rather than assumed:
 - `OTEL_SEMCONV_EXCEPTION_SIGNAL_OPT_IN` appears in no OpenTelemetry .NET assembly, including `OpenTelemetry.Api` 1.17.0, the current release.
 - `OpenTelemetry.Instrumentation.AspNetCore` 1.17.0 still records exceptions via `Activity.AddException` behind its `RecordException` option.
 
-So 7.3.0 keeps span events. `RabbitMQ.Client` 7.x is a stable major version and the guidance for those is to stay behaviorally compatible for now.
+### How the opt-in works
 
-### Where the migration will actually be difficult
+The default keeps span events: `RabbitMQ.Client` 7.x is a stable major version. Failures are logged whenever a `LoggerFactory` is set, with or without a span and whatever the value of `OTEL_SEMCONV_EXCEPTION_SIGNAL_OPT_IN`, so a user who only configures logging sees them. The variable is read once per process and decides only whether `SetActivityError` also adds the exception to the span:
 
-Two consequences, the second of which is a real defect in this client:
+| Value | Exception on the span |
+|---|---|
+| unset or unknown | yes |
+| `logs` | only when no record was written |
+| `logs/dup` | yes |
 
-**No logging seam in the core.** `RabbitMQ.Client` has no `ILogger` dependency and logs through `EventSource`, which is not an OTel Logs API bridge. The core does, however, already have the right pattern: `RabbitMQActivitySource.ContextExtractor` and `ContextInjector` are settable static delegates the core calls and `AddRabbitMQInstrumentation` populates. An exception-recording delegate would follow that precedent, keeping the core free of a logging abstraction and letting the OpenTelemetry package decide between a span event and a `LogRecord`. That shape is easier to settle before `RabbitMQ.Client.OpenTelemetry` ships 1.0.0 (#1728) than after.
+"No record was written" covers a connection without a `LoggerFactory` and a level that is disabled, so the exception is not dropped.
 
-**The consumer callback exception is reported outside the `deliver` span's scope.** `exceptions-logs.md` states that "Exception events emitted by instrumentations that also record spans for the same operation MUST be associated with the corresponding span context." In `AsyncConsumerDispatcher`, the `deliver` activity's `using` scope closes at line 55, but `OnCallbackExceptionAsync` - the user-facing report of that same exception - fires at line 77, outside it. **Verified** with a probe reproducing that exact nesting: at the `OnCallbackExceptionAsync` call site, `Activity.Current` has reverted to the enclosing activity, and the `deliver` span is already stopped.
+Severities and event names follow `messaging-exceptions.md`, both in Development status: `messaging.send.exception` is `Warning` and `messaging.process.exception` is `Error`. The connection spans have no convention there: a failed connect is `rabbitmq.client.connection.exception` at `Warning`, and each failed endpoint attempt is `ConnectionAttemptFailed` at `Debug`, so at the default minimum level the attempt span keeps its exception under `logs` too. A failed recovery reconnect is `ConnectionRecoveryFailed` at `Error`.
 
-This costs nothing today, because the span event is added inside the scope at line 52 while the activity is still current. It becomes a MUST violation the moment exceptions are emitted as log records, because an application logging from its `CallbackException` handler would stamp the wrong `SpanId`, or none. The fix is to move the reporting `catch` inside the activity scope. Deliberately *not* done in the Group A PR: it is a scope change with no present-day symptom, so it belongs with the migration work and its own test.
+The record is written with the failing span as `Activity.Current`: each site logs in the method that started the span, so nothing sets it. The application's own `CallbackExceptionAsync` handler still runs after the `deliver` span has stopped, so anything it logs is not correlated with that span.
 
 Tracked in #1992.
 

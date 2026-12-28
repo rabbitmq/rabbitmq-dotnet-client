@@ -25,44 +25,101 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.ConsumerDispatching
 {
-    internal sealed class FallbackConsumer : IAsyncBasicConsumer
+    internal sealed partial class FallbackConsumer : IAsyncBasicConsumer
     {
+        private readonly RabbitMqLoggers _loggers;
+        private readonly Impl.Channel? _channel;
+
+        public FallbackConsumer(RabbitMqLoggers loggers, Impl.Channel? channel)
+        {
+            _loggers = loggers;
+            _channel = channel;
+        }
+
+        private int LogChannelNumber => _channel?.Session.ChannelNumber ?? 0;
+
         public IChannel? Channel { get; } = null;
 
         Task IAsyncBasicConsumer.HandleBasicCancelAsync(string consumerTag, CancellationToken cancellationToken)
         {
-            ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicCancelAsync)} for tag {consumerTag}");
+            Log.ConsumerCallbackUnhandled(_loggers, LogChannelNumber, nameof(IAsyncBasicConsumer.HandleBasicCancelAsync), "basic.cancel",
+                consumerTag);
             return Task.CompletedTask;
         }
 
         Task IAsyncBasicConsumer.HandleBasicCancelOkAsync(string consumerTag, CancellationToken cancellationToken)
         {
-            ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicCancelOkAsync)} for tag {consumerTag}");
+            Log.ConsumerCallbackUnhandled(_loggers, LogChannelNumber, nameof(IAsyncBasicConsumer.HandleBasicCancelOkAsync), "basic.cancel-ok",
+                consumerTag);
             return Task.CompletedTask;
         }
 
         Task IAsyncBasicConsumer.HandleBasicConsumeOkAsync(string consumerTag, CancellationToken cancellationToken)
         {
-            ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicConsumeOkAsync)} for tag {consumerTag}");
+            Log.ConsumerCallbackUnhandled(_loggers, LogChannelNumber, nameof(IAsyncBasicConsumer.HandleBasicConsumeOkAsync), "basic.consume-ok",
+                consumerTag);
             return Task.CompletedTask;
         }
 
         Task IAsyncBasicConsumer.HandleBasicDeliverAsync(string consumerTag, ulong deliveryTag, bool redelivered, string exchange, string routingKey,
             IReadOnlyBasicProperties properties, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
         {
-            ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicDeliverAsync)} for tag {consumerTag}");
+            Log.DeliveryUnhandled(_loggers, LogChannelNumber, consumerTag, deliveryTag);
             return Task.CompletedTask;
         }
 
         Task IAsyncBasicConsumer.HandleChannelShutdownAsync(object channel, ShutdownEventArgs reason)
         {
-            ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleChannelShutdownAsync)}");
+            Log.ChannelShutdownUnhandled();
             return Task.CompletedTask;
+        }
+
+        internal static partial class Log
+        {
+            public static void ConsumerCallbackUnhandled(RabbitMqLoggers loggers, int channelNumber, string callback,
+                string notification, string consumerTag)
+            {
+                if (RabbitMqClientEventSource.Log.IsEnabled())
+                {
+                    ESLog.Info($"Unhandled {callback} for tag {consumerTag}");
+                }
+                WriteConsumerCallbackUnhandled(loggers.Consumer, notification, consumerTag, channelNumber,
+                    loggers.ConnectionNumber, loggers.ClientProvidedName);
+            }
+
+            [LoggerMessage(EventId = 400, EventName = "ConsumerCallbackUnhandled", Level = LogLevel.Debug,
+                Message = "Ignored {Notification} for consumer tag '{ConsumerTag}' on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}): no consumer is registered")]
+            private static partial void WriteConsumerCallbackUnhandled(ILogger logger, string notification, string consumerTag,
+                int channelNumber, int connectionNumber, string clientProvidedName);
+
+            public static void ChannelShutdownUnhandled()
+            {
+                if (RabbitMqClientEventSource.Log.IsEnabled())
+                {
+                    ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleChannelShutdownAsync)}");
+                }
+            }
+
+            public static void DeliveryUnhandled(RabbitMqLoggers loggers, int channelNumber, string consumerTag, ulong deliveryTag)
+            {
+                if (RabbitMqClientEventSource.Log.IsEnabled())
+                {
+                    ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicDeliverAsync)} for tag {consumerTag}");
+                }
+                WriteDeliveryUnhandled(loggers.Consumer, consumerTag, channelNumber, loggers.ConnectionNumber,
+                    loggers.ClientProvidedName, deliveryTag);
+            }
+
+            [LoggerMessage(EventId = 402, EventName = "DeliveryUnhandled", Level = LogLevel.Warning,
+                Message = "No consumer is registered for consumer tag '{ConsumerTag}' on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}); delivery {DeliveryTag} was not processed")]
+            private static partial void WriteDeliveryUnhandled(ILogger logger, string consumerTag, int channelNumber,
+                int connectionNumber, string clientProvidedName, ulong deliveryTag);
         }
     }
 }

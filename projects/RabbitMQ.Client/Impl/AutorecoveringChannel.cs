@@ -36,6 +36,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.ConsumerDispatching;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Framing;
@@ -43,7 +44,7 @@ using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.Impl
 {
-    internal sealed class AutorecoveringChannel : IChannel, IRecoverable
+    internal sealed partial class AutorecoveringChannel : IChannel, IRecoverable
     {
         private readonly CreateChannelOptions _createChannelOptions;
 
@@ -84,7 +85,7 @@ namespace RabbitMQ.Client.Impl
             }
             catch (ObjectDisposedException)
             {
-                BodyOwner.Dispose(bodyOwner);
+                BodyOwner.Dispose(bodyOwner, _innerChannel.Loggers.Connection);
                 throw;
             }
         }
@@ -309,7 +310,7 @@ namespace RabbitMQ.Client.Impl
             }
             catch (Exception e)
             {
-                ESLog.Warn($"Caught an exception while disposing the {which} channel: {e}");
+                Log.ChannelDisposeFailed(channel.Loggers, channel.Session.ChannelNumber, which, e);
             }
         }
 
@@ -681,7 +682,7 @@ namespace RabbitMQ.Client.Impl
             }
             catch (Exception e)
             {
-                ESLog.Warn($"Caught an exception while deregistering a disposed channel: {e}");
+                Log.ChannelDeregistrationFailed(_innerChannel.Loggers, _innerChannel.Session.ChannelNumber, e);
             }
         }
 
@@ -710,6 +711,41 @@ namespace RabbitMQ.Client.Impl
 
                 return false;
             }
+        }
+
+        private static partial class Log
+        {
+            public static void ChannelDisposeFailed(RabbitMqLoggers loggers, int channelNumber, string channelKind,
+                Exception exception)
+            {
+                if (RabbitMqClientEventSource.Log.IsEnabled())
+                {
+                    ESLog.Warn($"Caught an exception while disposing the {channelKind} channel: {exception}");
+                }
+                WriteChannelDisposeFailed(loggers.Channel, channelNumber, loggers.ConnectionNumber,
+                    loggers.ClientProvidedName, exception);
+            }
+
+            [LoggerMessage(EventId = 300, EventName = "ChannelDisposeFailed", Level = LogLevel.Warning,
+                Message = "Could not close channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}) cleanly")]
+            private static partial void WriteChannelDisposeFailed(ILogger logger, int channelNumber,
+            int connectionNumber, string clientProvidedName,
+                Exception exception);
+
+            public static void ChannelDeregistrationFailed(RabbitMqLoggers loggers, int channelNumber, Exception exception)
+            {
+                if (RabbitMqClientEventSource.Log.IsEnabled())
+                {
+                    ESLog.Warn($"Caught an exception while deregistering a disposed channel: {exception}");
+                }
+                WriteChannelDeregistrationFailed(loggers.Channel, channelNumber, loggers.ConnectionNumber,
+                    loggers.ClientProvidedName, exception);
+            }
+
+            [LoggerMessage(EventId = 301, EventName = "ChannelDeregistrationFailed", Level = LogLevel.Warning,
+                Message = "Could not remove disposed channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}) from automatic recovery")]
+            private static partial void WriteChannelDeregistrationFailed(ILogger logger, int channelNumber,
+                int connectionNumber, string clientProvidedName, Exception exception);
         }
     }
 }

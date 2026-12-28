@@ -50,6 +50,7 @@ namespace RabbitMQ.Client.Impl
         private volatile bool _closed;
 
         private readonly ConnectionConfig _config;
+        private readonly bool _isReconnection;
         private readonly Channel _channel0;
         private readonly MainSession _session0;
 
@@ -59,9 +60,10 @@ namespace RabbitMQ.Client.Impl
         private ShutdownEventArgs? _closeReason;
         public ShutdownEventArgs? CloseReason => Volatile.Read(ref _closeReason);
 
-        internal Connection(ConnectionConfig config, IFrameHandler frameHandler)
+        internal Connection(ConnectionConfig config, IFrameHandler frameHandler, bool isReconnection = false)
         {
             _config = config;
+            _isReconnection = isReconnection;
             _frameHandler = frameHandler;
 
             _callbackExceptionAsyncWrapper =
@@ -109,6 +111,8 @@ namespace RabbitMQ.Client.Impl
         public uint FrameMax { get; private set; }
 
         public bool IsOpen => CloseReason is null;
+
+        internal RabbitMqLoggers Loggers => _config.Loggers;
 
         public int LocalPort => _frameHandler.LocalPort;
         public int RemotePort => _frameHandler.RemotePort;
@@ -300,6 +304,14 @@ namespace RabbitMQ.Client.Impl
                 await _channel0.ConnectionOpenAsync(_config.VirtualHost, cancellationToken)
                     .ConfigureAwait(false);
 
+                if (_isReconnection)
+                {
+                    Log.Reestablished(_config.Loggers, Endpoint.HostName, Endpoint.Port, LocalPort);
+                }
+                else
+                {
+                    Log.Established(_config.Loggers, Endpoint.HostName, Endpoint.Port, LocalPort);
+                }
                 return this;
             }
             catch
@@ -350,6 +362,11 @@ namespace RabbitMQ.Client.Impl
         public Task CloseAsync(ushort reasonCode, string reasonText, TimeSpan timeout, bool abort,
             CancellationToken cancellationToken = default)
         {
+            if (IsOpen)
+            {
+                Log.ClosedByApplication(_config.Loggers);
+            }
+
             var reason = new ShutdownEventArgs(ShutdownInitiator.Application, reasonCode, reasonText, cancellationToken: cancellationToken);
             return CloseAsync(reason, abort, timeout);
         }
@@ -446,7 +463,7 @@ namespace RabbitMQ.Client.Impl
                         }
                         else
                         {
-                            LogCloseError("Couldn't close connection cleanly. Socket closed unexpectedly", ioe);
+                            LogCloseError(Log.SocketClosedUnexpectedly, "Couldn't close connection cleanly. Socket closed unexpectedly", ioe);
                         }
                     }
                 }
@@ -626,6 +643,7 @@ namespace RabbitMQ.Client.Impl
                 // We are quiescing, but still allow for server-close
             }
 
+            Log.ClosedByBroker(_config.Loggers, reason.ReplyCode, reason.ReplyText, reason.ClassId, reason.MethodId);
             await OnShutdownAsync(reason)
                 .ConfigureAwait(false);
             await _session0.SetSessionClosingAsync(true, cancellationToken)
@@ -673,9 +691,9 @@ namespace RabbitMQ.Client.Impl
             return Interlocked.CompareExchange(ref _closeReason, reason, null) is null;
         }
 
-        private void LogCloseError(string error, Exception ex)
+        private void LogCloseError(Action<RabbitMqLoggers, string, Exception> write, string error, Exception ex)
         {
-            ESLog.Error(error, ex);
+            write(_config.Loggers, error, ex);
 
             lock (_shutdownReport)
             {

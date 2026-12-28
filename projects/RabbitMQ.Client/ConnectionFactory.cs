@@ -39,9 +39,12 @@ using System.Security.Authentication;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
 using RabbitMQ.Client.Impl;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client
 {
@@ -313,6 +316,13 @@ namespace RabbitMQ.Client
         {
             ClientProperties = new Dictionary<string, object?>(DefaultClientProperties);
         }
+
+        /// <summary>
+        /// Creates the loggers of each connection created after it is set. Their categories, such as
+        /// <c>RabbitMQ.Client.Connection</c>, start with <c>RabbitMQ.Client</c>.
+        /// Null, the default, disables logging.
+        /// </summary>
+        public ILoggerFactory? LoggerFactory { get; set; }
 
         /// <summary>
         /// Connection endpoint.
@@ -634,7 +644,7 @@ namespace RabbitMQ.Client
             SslOption? factorySsl = Ssl?.Clone();
             endpointResolver = new TlsEndpointResolver(endpointResolver, factorySsl is { Enabled: true } ? factorySsl : null);
 
-            using Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(false);
+            using Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(false, config.Loggers.Tracing);
             try
             {
                 if (AutomaticRecoveryEnabled)
@@ -654,7 +664,8 @@ namespace RabbitMQ.Client
                         connectionActivity.SetTag(RabbitMQActivitySource.RabbitMQConnectionAutomaticRecovery, false);
                     }
 
-                    IFrameHandler frameHandler = await endpointResolver.SelectOneAsync(CreateFrameHandlerAsync, cancellationToken)
+                    IFrameHandler frameHandler = await endpointResolver
+                        .SelectOneAsync(config.FrameHandlerFactoryAsync, config.Loggers, cancellationToken)
                         .ConfigureAwait(false);
                     connectionActivity?.SetNetworkTags(frameHandler);
                     var c = new Connection(config, frameHandler);
@@ -675,13 +686,15 @@ namespace RabbitMQ.Client
                 // matches what the caller observes rather than splitting one outcome across
                 // two buckets. See issue #1967.
                 var brokerUnreachableException = new BrokerUnreachableException(ex);
-                connectionActivity.SetActivityError(brokerUnreachableException);
+                bool isLogged = Connection.Log.ConnectionFailed(config.Loggers, brokerUnreachableException);
+                connectionActivity.SetActivityError(brokerUnreachableException, isLogged);
                 throw brokerUnreachableException;
             }
         }
 
         private ConnectionConfig CreateConfig(string? clientProvidedName)
         {
+            var loggers = new RabbitMqLoggers(LoggerFactory ?? NullLoggerFactory.Instance, clientProvidedName);
             return new ConnectionConfig(
                 VirtualHost,
                 UserName,
@@ -703,14 +716,16 @@ namespace RabbitMQ.Client
                 RequestedConnectionTimeout,
                 ConsumerDispatchConcurrency,
                 TracingOptions?.Copy(),
-                CreateFrameHandlerAsync);
+                (endpoint, cancellationToken) => CreateFrameHandlerAsync(endpoint, cancellationToken, loggers),
+                loggers);
         }
 
         internal async Task<IFrameHandler> CreateFrameHandlerAsync(
-            AmqpTcpEndpoint endpoint, CancellationToken cancellationToken)
+            AmqpTcpEndpoint endpoint, CancellationToken cancellationToken, RabbitMqLoggers loggers)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            SocketFrameHandler frameHandler = await SocketFrameHandler.CreateAsync(endpoint, SocketFactory, RequestedConnectionTimeout, cancellationToken)
+            SocketFrameHandler frameHandler = await SocketFrameHandler
+                .CreateAsync(endpoint, SocketFactory, RequestedConnectionTimeout, cancellationToken, loggers)
                 .ConfigureAwait(false);
             return ConfigureFrameHandler(frameHandler);
         }

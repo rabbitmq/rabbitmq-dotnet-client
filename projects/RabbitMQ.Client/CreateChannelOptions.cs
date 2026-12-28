@@ -31,6 +31,7 @@
 
 using System;
 using System.Threading.RateLimiting;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client
 {
@@ -59,6 +60,7 @@ namespace RabbitMQ.Client
         private readonly ushort? _connectionConfigConsumerDispatchConcurrency;
         private readonly TimeSpan _connectionConfigContinuationTimeout;
         private readonly ConnectionTracingOptions? _connectionConfigTracingOptions;
+        private readonly RabbitMqLoggers _connectionConfigLoggers = RabbitMqLoggers.Null;
 
         /// <summary>
         /// Enable or disable publisher confirmations on this channel. Defaults to <c>false</c>
@@ -198,6 +200,8 @@ namespace RabbitMQ.Client
 
         internal ConnectionTracingOptions? TracingOptions => _connectionConfigTracingOptions;
 
+        internal RabbitMqLoggers Loggers => _connectionConfigLoggers;
+
         // A null source is channel 0 and CreateChannelAsync with no options. #2034 and the remarks
         // on this type carry why this copies rather than writing into the caller's instance.
         private CreateChannelOptions(CreateChannelOptions? source, ConnectionConfig connectionConfig)
@@ -219,6 +223,7 @@ namespace RabbitMQ.Client
             _connectionConfigConsumerDispatchConcurrency = connectionConfig.ConsumerDispatchConcurrency;
             _connectionConfigContinuationTimeout = connectionConfig.ContinuationTimeout;
             _connectionConfigTracingOptions = connectionConfig.TracingOptions;
+            _connectionConfigLoggers = connectionConfig.Loggers;
         }
 
         internal static CreateChannelOptions ForConnection(CreateChannelOptions? createChannelOptions,

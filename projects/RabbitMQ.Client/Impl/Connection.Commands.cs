@@ -56,6 +56,7 @@ namespace RabbitMQ.Client.Impl
 
         internal Task HandleConnectionBlockedAsync(string reason, CancellationToken cancellationToken)
         {
+            Log.Blocked(_config.Loggers, reason);
             if (!_connectionBlockedAsyncWrapper.IsEmpty)
             {
                 return _connectionBlockedAsyncWrapper.InvokeAsync(this, new ConnectionBlockedEventArgs(reason, cancellationToken));
@@ -65,6 +66,7 @@ namespace RabbitMQ.Client.Impl
 
         internal Task HandleConnectionUnblockedAsync(CancellationToken cancellationToken)
         {
+            Log.Unblocked(_config.Loggers);
             if (!_connectionUnblockedAsyncWrapper.IsEmpty)
             {
                 return _connectionUnblockedAsyncWrapper.InvokeAsync(this, AsyncEventArgs.CreateOrDefault(cancellationToken));

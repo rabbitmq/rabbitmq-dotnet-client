@@ -32,6 +32,7 @@
 using System;
 using System.IO;
 using System.Threading;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Framing;
 
@@ -104,6 +105,12 @@ namespace RabbitMQ.Client.Impl
                     else
                     {
                         _missedHeartbeats++;
+                        // The third miss closes the connection, and event 110 reports it.
+                        if (_missedHeartbeats <= 2)
+                        {
+                            Log.HeartbeatMissed(_config.Loggers, _missedHeartbeats == 1 ? LogLevel.Debug : LogLevel.Warning,
+                                _missedHeartbeats);
+                        }
                     }
 
                     // We need to wait for at least two complete heartbeat setting
@@ -111,8 +118,9 @@ namespace RabbitMQ.Client.Impl
                     if (_missedHeartbeats > 2)
                     {
                         var eose = new EndOfStreamException($"Heartbeat missing with heartbeat == {_heartbeat} seconds");
-                        LogCloseError(eose.Message, eose);
-                        await HandleMainLoopExceptionAsync(new ShutdownEventArgs(ShutdownInitiator.Library, 0, "End of stream", eose, _mainLoopCts.Token))
+                        LogCloseError(Log.HeartbeatTimedOut, eose.Message, eose);
+                        await HandleMainLoopExceptionAsync(new ShutdownEventArgs(ShutdownInitiator.Library, 0, "End of stream", eose, _mainLoopCts.Token),
+                                isHeartbeatTimeout: true)
                             .ConfigureAwait(false);
                         shouldTerminate = true;
                     }

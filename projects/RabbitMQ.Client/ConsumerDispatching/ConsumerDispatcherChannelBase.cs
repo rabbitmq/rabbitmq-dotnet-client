@@ -33,12 +33,13 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.ConsumerDispatching
 {
-    internal abstract class ConsumerDispatcherChannelBase : ConsumerDispatcherBase, IConsumerDispatcher
+    internal abstract partial class ConsumerDispatcherChannelBase : ConsumerDispatcherBase, IConsumerDispatcher
     {
         protected readonly Impl.Channel _channel;
         protected readonly System.Threading.Channels.ChannelReader<WorkStruct> _reader;
@@ -55,7 +56,9 @@ namespace RabbitMQ.Client.ConsumerDispatching
          */
         private readonly CancellationToken _shutdownToken;
 
+        // Tests and benchmarks build a dispatcher without a channel.
         internal ConsumerDispatcherChannelBase(Impl.Channel channel, ushort concurrency)
+            : base(channel)
         {
             _channel = channel;
 
@@ -102,6 +105,9 @@ namespace RabbitMQ.Client.ConsumerDispatching
                 _worker = Task.WhenAll(tasks);
             }
         }
+
+        // Read when logging: the channel gets its session only after it creates its dispatcher.
+        protected int LogChannelNumber => _channel?.Session.ChannelNumber ?? 0;
 
         public bool IsShutdown => IsQuiescing;
 
@@ -275,7 +281,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                     }
                     if (foundUnexpectedException)
                     {
-                        ESLog.Warn("consumer dispatcher task had unexpected exceptions (async)");
+                        Log.ConsumerDispatcherFailed();
                     }
                 }
                 catch (OperationCanceledException)
@@ -498,6 +504,12 @@ namespace RabbitMQ.Client.ConsumerDispatching
             // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method
             Dispose(disposing: true);
             GC.SuppressFinalize(this);
+        }
+
+        private static partial class Log
+        {
+            public static void ConsumerDispatcherFailed() =>
+                ESLog.Warn("consumer dispatcher task had unexpected exceptions (async)");
         }
     }
 }

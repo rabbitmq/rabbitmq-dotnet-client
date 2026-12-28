@@ -93,7 +93,7 @@ namespace RabbitMQ.Client.Impl
         internal static async ValueTask<AutorecoveringConnection> CreateAsync(ConnectionConfig config, IEndpointResolver endpoints, Activity? connectionActivity,
             CancellationToken cancellationToken)
         {
-            IFrameHandler fh = await endpoints.SelectOneAsync(config.FrameHandlerFactoryAsync, cancellationToken)
+            IFrameHandler fh = await endpoints.SelectOneAsync(config.FrameHandlerFactoryAsync, config.Loggers, cancellationToken)
                 .ConfigureAwait(false);
             connectionActivity?.SetNetworkTags(fh);
             Connection innerConnection = new(config, fh);
@@ -256,6 +256,8 @@ namespace RabbitMQ.Client.Impl
                 }
             }
 
+            LogClosedByApplication();
+
             try
             {
                 await StopRecoveryLoopAsync(cancellationToken)
@@ -318,6 +320,8 @@ namespace RabbitMQ.Client.Impl
             {
                 return;
             }
+
+            LogClosedByApplication();
 
             try
             {

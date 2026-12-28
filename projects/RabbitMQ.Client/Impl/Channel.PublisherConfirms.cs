@@ -155,7 +155,11 @@ namespace RabbitMQ.Client.Impl
                 }
                 finally
                 {
-                    if (false == enqueued)
+                    if (enqueued)
+                    {
+                        LogIfTimedOut(k);
+                    }
+                    else
                     {
                         k.Dispose();
                     }

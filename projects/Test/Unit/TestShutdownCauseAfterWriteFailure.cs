@@ -39,8 +39,11 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Impl;
+using RabbitMQ.Client.Logging;
 using Xunit;
 
 namespace Test.Unit
@@ -91,9 +94,24 @@ namespace Test.Unit
             Assert.Contains(connection.ShutdownReport, entry => ReferenceEquals(entry.Exception, s_writeFailure));
         }
 
-        private static async Task<Connection> RunMainLoopAsync(Exception readException)
+        // The write loop itself writes event 120, which this frame handler does not do.
+        [Theory]
+        [MemberData(nameof(ReadsCutOffByTheWriteLoop))]
+        public async Task TheFollowUpsToAWriteFailureAreLoggedAtDebug_GH357(Exception readException)
         {
-            var connection = new Connection(TestConnectionConfig(), new FailedWriteLoopFrameHandler(readException));
+            var logs = new FakeLogCollector();
+            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
+
+            await RunMainLoopAsync(readException, new RabbitMqLoggers(loggerFactory, "orders"));
+
+            Assert.NotEmpty(logs.GetSnapshot());
+            Assert.All(logs.GetSnapshot(), r => Assert.Equal(LogLevel.Debug, r.Level));
+        }
+
+        private static async Task<Connection> RunMainLoopAsync(Exception readException, RabbitMqLoggers loggers = null)
+        {
+            var connection = new Connection(TestConnectionConfig(loggers ?? RabbitMqLoggers.Null),
+                new FailedWriteLoopFrameHandler(readException));
             MethodInfo mainLoop = typeof(Connection).GetMethod("MainLoop", BindingFlags.NonPublic | BindingFlags.Instance)!;
             Task running = (Task)mainLoop.Invoke(connection, null)!;
             Task finished = await Task.WhenAny(running, Task.Delay(TimeSpan.FromSeconds(30)));
@@ -103,7 +121,7 @@ namespace Test.Unit
         }
 
         // Only the frame handler is exercised; the rest are the least surprising values the constructor accepts.
-        private static ConnectionConfig TestConnectionConfig()
+        private static ConnectionConfig TestConnectionConfig(RabbitMqLoggers loggers)
             => new ConnectionConfig(
                 virtualHost: "/",
                 userName: "guest",
@@ -125,7 +143,8 @@ namespace Test.Unit
                 requestedConnectionTimeout: TimeSpan.FromSeconds(5),
                 consumerDispatchConcurrency: 1,
                 tracingOptions: null,
-                frameHandlerFactoryAsync: (_, __) => throw new NotSupportedException("not connected in this test"));
+                frameHandlerFactoryAsync: (_, __) => throw new NotSupportedException("not connected in this test"),
+                loggers: loggers);
 
         private sealed class FailedWriteLoopFrameHandler : IFrameHandler
         {

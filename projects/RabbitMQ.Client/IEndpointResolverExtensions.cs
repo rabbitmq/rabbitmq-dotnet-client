@@ -34,19 +34,28 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using RabbitMQ.Client.Impl;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client
 {
     public static class EndpointResolverExtensions
     {
-        public static async Task<T> SelectOneAsync<T>(this IEndpointResolver resolver,
+        public static Task<T> SelectOneAsync<T>(this IEndpointResolver resolver,
             Func<AmqpTcpEndpoint, CancellationToken, Task<T>> selector, CancellationToken cancellationToken)
+        {
+            return resolver.SelectOneAsync(selector, RabbitMqLoggers.Null, cancellationToken);
+        }
+
+        internal static async Task<T> SelectOneAsync<T>(this IEndpointResolver resolver,
+            Func<AmqpTcpEndpoint, CancellationToken, Task<T>> selector, RabbitMqLoggers loggers,
+            CancellationToken cancellationToken)
         {
             var exceptions = new List<Exception>();
             foreach (AmqpTcpEndpoint ep in resolver.All())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using Activity? tcpConnectionActivity = RabbitMQActivitySource.OpenTcpConnection(ep);
+                using Activity? tcpConnectionActivity = RabbitMQActivitySource.OpenTcpConnection(ep, loggers.Tracing);
 
                 try
                 {
@@ -68,12 +77,14 @@ namespace RabbitMQ.Client
                      * later endpoint succeeds, the overall operation succeeded, and only the
                      * individual attempt failed.
                      */
-                    tcpConnectionActivity.SetActivityError(ex);
+                    bool isLogged = Connection.Log.ConnectionAttemptFailed(loggers, ep, ex);
+                    tcpConnectionActivity.SetActivityError(ex, isLogged);
                     exceptions.Add(ex);
                 }
                 catch (Exception e)
                 {
-                    tcpConnectionActivity.SetActivityError(e);
+                    bool isLogged = Connection.Log.ConnectionAttemptFailed(loggers, ep, e);
+                    tcpConnectionActivity.SetActivityError(e, isLogged);
                     exceptions.Add(e);
                 }
             }

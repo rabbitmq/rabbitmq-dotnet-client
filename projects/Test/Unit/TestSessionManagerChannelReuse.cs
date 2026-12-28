@@ -43,6 +43,7 @@ using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
 using RabbitMQ.Client.Impl;
+using RabbitMQ.Client.Logging;
 using Xunit;
 
 namespace Test.Unit
@@ -271,7 +272,8 @@ namespace Test.Unit
                     requestedConnectionTimeout: TimeSpan.FromSeconds(5),
                     consumerDispatchConcurrency: 1,
                     tracingOptions: null,
-                    frameHandlerFactoryAsync: (_, __) => throw new NotSupportedException("not connected in this test"));
+                    frameHandlerFactoryAsync: (_, __) => throw new NotSupportedException("not connected in this test"),
+                    loggers: RabbitMqLoggers.Null);
         }
 
         private sealed class RecordingFrameHandler : IFrameHandler

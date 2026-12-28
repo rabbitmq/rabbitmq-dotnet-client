@@ -34,6 +34,7 @@ using System.IO;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
@@ -123,7 +124,7 @@ namespace RabbitMQ.Client.Impl
             {
                 // The write loop's own socket close leaves the read reporting only the abort, so the
                 // write failure is the cause. The clauses above keep an end of stream and the rest. #2108
-                LogCloseError("Receive loop stopped after the write loop failed", ex);
+                LogCloseError(Log.FailedFollowUp, "Receive loop stopped after the write loop failed", ex);
                 var ea = new ShutdownEventArgs(ShutdownInitiator.Library,
                     Constants.InternalError,
                     ShutdownEventArgs.SafeMessage(writeLoopException),
@@ -235,9 +236,7 @@ namespace RabbitMQ.Client.Impl
                 var commandId = (ProtocolCommandId)NetworkOrderDeserializer.ReadUInt32(frame.Payload.Span);
                 if (commandId == ProtocolCommandId.ChannelClose)
                 {
-                    ESLog.Info(
-                        "Received channel.close for channel {0} after its session was removed; sending channel.close-ok.",
-                        frame.Channel);
+                    Log.LateChannelCloseReceived(_config.Loggers, frame.Channel);
 
                     var closeOk = new ChannelCloseOk();
                     OutgoingFrame bytes = Framing.SerializeToFrames(ref closeOk, (ushort)frame.Channel);
@@ -249,16 +248,12 @@ namespace RabbitMQ.Client.Impl
                 if (commandId == ProtocolCommandId.ChannelCloseOk
                     && _sessionManager.ReleaseAwaitingCloseOk(frame.Channel))
                 {
-                    ESLog.Info(
-                        "Received late channel.close-ok for channel {0}; releasing reserved channel number.",
-                        frame.Channel);
+                    Log.LateChannelCloseOkReceived(_config.Loggers, frame.Channel);
                     return;
                 }
             }
 
-            ESLog.Info(
-                "Discarding frame type {0} for channel {1} after its session was removed.",
-                frame.Type, frame.Channel);
+            Log.LateFrameDiscarded(_config.Loggers, frame.Type, frame.Channel);
         }
 
         ///<remarks>
@@ -273,18 +268,29 @@ namespace RabbitMQ.Client.Impl
             MaybeStopHeartbeatTimers();
         }
 
-        private async Task HandleMainLoopExceptionAsync(ShutdownEventArgs reason)
+        private async Task HandleMainLoopExceptionAsync(ShutdownEventArgs reason, bool isHeartbeatTimeout = false)
         {
-            if (_frameHandler.WriteLoopException is Exception writeLoopException
-                && false == ReferenceEquals(writeLoopException, reason.Exception))
+            // Event 110 or 120 has already reported these two causes.
+            bool isReported = isHeartbeatTimeout;
+            if (_frameHandler.WriteLoopException is Exception writeLoopException)
             {
-                LogCloseError("The write loop failed before the connection closed", writeLoopException);
+                if (ReferenceEquals(writeLoopException, reason.Exception))
+                {
+                    isReported = true;
+                }
+                else
+                {
+                    LogCloseError(Log.FailedFollowUp, "The write loop failed before the connection closed", writeLoopException);
+                }
             }
 
             string message = reason.GetLogMessage();
             if (false == SetCloseReason(reason))
             {
-                LogCloseError($"unexpected main loop exception while closing: {message}", reason.Exception!);
+                // Unless the application is closing, what ended the connection is already reported.
+                isReported |= CloseReason!.Initiator != ShutdownInitiator.Application;
+                LogCloseError(isReported ? Log.FailedFollowUp : Log.Failed,
+                    $"unexpected main loop exception while closing: {message}", reason.Exception!);
                 return;
             }
 
@@ -307,7 +313,14 @@ namespace RabbitMQ.Client.Impl
             MaybeTerminateMainloopAndStopHeartbeatTimers(cancelMainLoop: true);
 
             await OnShutdownAsync(reason).ConfigureAwait(false);
-            LogCloseError($"unexpected connection closure: {message}", reason.Exception!);
+            Action<RabbitMqLoggers, string, Exception> write = isReported ? Log.FailedFollowUp : Log.Failed;
+            // A heartbeat timeout already has its own event, although its exception is an end of stream.
+            if (false == isHeartbeatTimeout && reason.Exception is (IOException and not FileLoadException) or SocketException)
+            {
+                write = isReported ? Log.SocketClosedFollowUp : Log.SocketClosedUnexpectedly;
+            }
+
+            LogCloseError(write, $"unexpected connection closure: {message}", reason.Exception!);
         }
 
         private async Task HardProtocolExceptionHandlerAsync(HardProtocolException hpe,
@@ -315,6 +328,7 @@ namespace RabbitMQ.Client.Impl
         {
             if (SetCloseReason(hpe.ShutdownReason))
             {
+                Log.ProtocolError(_config.Loggers, hpe);
                 await OnShutdownAsync(hpe.ShutdownReason).ConfigureAwait(false);
                 await _session0.SetSessionClosingAsync(false, mainLoopCancellationToken)
                     .ConfigureAwait(false);
@@ -331,12 +345,12 @@ namespace RabbitMQ.Client.Impl
                 }
                 catch (IOException ioe)
                 {
-                    LogCloseError("Broker closed socket unexpectedly", ioe);
+                    LogCloseError(Log.SocketClosedUnexpectedly, "Broker closed socket unexpectedly", ioe);
                 }
             }
             else
             {
-                LogCloseError("Hard Protocol Exception occurred while closing the connection", hpe);
+                LogCloseError(Log.ProtocolError, "Hard Protocol Exception occurred while closing the connection", hpe);
             }
         }
 
@@ -356,23 +370,23 @@ namespace RabbitMQ.Client.Impl
             {
                 if (false == _closed)
                 {
-                    LogCloseError("Connection didn't close cleanly", ode);
+                    LogCloseError(Log.Failed, "Connection didn't close cleanly", ode);
                 }
             }
             catch (EndOfStreamException eose)
             {
                 if (_channel0.CloseReason is null)
                 {
-                    LogCloseError("Connection didn't close cleanly. Socket closed unexpectedly", eose);
+                    LogCloseError(Log.SocketClosedUnexpectedly, "Connection didn't close cleanly. Socket closed unexpectedly", eose);
                 }
             }
             catch (IOException ioe)
             {
-                LogCloseError("Connection didn't close cleanly. Socket closed unexpectedly", ioe);
+                LogCloseError(Log.SocketClosedUnexpectedly, "Connection didn't close cleanly. Socket closed unexpectedly", ioe);
             }
             catch (Exception e)
             {
-                LogCloseError("Unexpected exception while closing: ", e);
+                LogCloseError(Log.Failed, "Unexpected exception while closing: ", e);
             }
         }
     }

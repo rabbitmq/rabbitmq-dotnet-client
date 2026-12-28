@@ -1,14 +1,19 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Impl;
 using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.ConsumerDispatching
 {
-    internal sealed class AsyncConsumerDispatcher : ConsumerDispatcherChannelBase
+    internal sealed partial class AsyncConsumerDispatcher : ConsumerDispatcherChannelBase
     {
+        private int _stoppedWorkers;
+        private int _discardedCount;
+
         internal AsyncConsumerDispatcher(Channel channel, ushort concurrency)
             : base(channel, concurrency)
         {
@@ -34,7 +39,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                         Activity? activity = RabbitMQActivitySource.SubscriberHasListeners
                                             ? RabbitMQActivitySource.Deliver(work.RoutingKey!, work.Exchange!,
                                                 work.DeliveryTag, work.BasicProperties!, work.Body.Size,
-                                                RabbitMQActivitySource.ResolveTracingOptions(_channel.TracingOptions))
+                                                RabbitMQActivitySource.ResolveTracingOptions(_channel.TracingOptions), Loggers.Tracing)
                                             : null;
                                         try
                                         {
@@ -60,21 +65,23 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                                  * (Quiesce -> _shutdownCts.Cancel), so a
                                                  * cancellation-aware consumer throwing
                                                  * OperationCanceledException on shutdown is not a
-                                                 * delivery failure and is not recorded on the span,
+                                                 * delivery failure and is neither logged nor recorded on the span,
                                                  * matching the publish and connection paths. The
                                                  * rethrow is unchanged: the outer catch still reports
                                                  * it via OnCallbackExceptionAsync. See issue #1967.
                                                  */
                                                 if (!(e is OperationCanceledException && work.CancellationToken.IsCancellationRequested))
                                                 {
-                                                    activity.SetActivityError(e);
+                                                    bool isLogged = Log.ProcessFailed(Loggers, LogChannelNumber, work.ConsumerTag!,
+                                                        work.DeliveryTag, e);
+                                                    activity.SetActivityError(e, isLogged);
                                                 }
                                                 throw;
                                             }
                                         }
                                         finally
                                         {
-                                            RabbitMQActivitySource.SafeDispose(activity);
+                                            RabbitMQActivitySource.SafeDispose(activity, Loggers.Tracing);
                                         }
                                         break;
                                     case WorkType.Cancel:
@@ -113,14 +120,57 @@ namespace RabbitMQ.Client.ConsumerDispatching
             }
             finally
             {
+                int discarded = 0;
                 while (_reader.TryRead(out WorkStruct work))
                 {
                     using (work)
                     {
-                        ESLog.Warn($"discarding consumer work: {work.WorkType}");
+                        Log.ConsumerWorkDiscarded(work.WorkType);
+                        discarded++;
                     }
                 }
+
+                // The last worker to stop writes one record for all of them.
+                Interlocked.Add(ref _discardedCount, discarded);
+                if (Interlocked.Increment(ref _stoppedWorkers) == Concurrency && Volatile.Read(ref _discardedCount) > 0)
+                {
+                    Log.ConsumerWorkDiscardedSummary(Loggers, LogChannelNumber, _discardedCount);
+                }
             }
+        }
+
+        private static partial class Log
+        {
+            public static void ConsumerWorkDiscarded(WorkType workType)
+            {
+                if (RabbitMqClientEventSource.Log.IsEnabled())
+                {
+                    ESLog.Warn($"discarding consumer work: {workType}");
+                }
+            }
+
+            public static void ConsumerWorkDiscardedSummary(RabbitMqLoggers loggers, int channelNumber, int discardedCount) =>
+                WriteConsumerWorkDiscarded(loggers.Consumer, discardedCount, channelNumber,
+                loggers.ConnectionNumber, loggers.ClientProvidedName);
+
+            [LoggerMessage(EventId = 410, EventName = "ConsumerWorkDiscarded", Level = LogLevel.Warning,
+                Message = "Discarded {DiscardedCount} pending consumer callbacks on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}) while shutting down")]
+            private static partial void WriteConsumerWorkDiscarded(ILogger logger, int discardedCount, int channelNumber,
+                int connectionNumber, string clientProvidedName);
+
+            public static bool ProcessFailed(RabbitMqLoggers loggers, int channelNumber, string consumerTag, ulong deliveryTag,
+                Exception exception)
+            {
+                WriteProcessFailed(loggers.Consumer, consumerTag, channelNumber, loggers.ConnectionNumber,
+                    loggers.ClientProvidedName, deliveryTag,
+                    exception);
+                return loggers.Consumer.IsEnabled(LogLevel.Error);
+            }
+
+            [LoggerMessage(EventId = 430, EventName = "messaging.process.exception", Level = LogLevel.Error,
+                Message = "The delivery callback of consumer '{ConsumerTag}' on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}) threw while handling delivery {DeliveryTag}")]
+            private static partial void WriteProcessFailed(ILogger logger, string consumerTag, int channelNumber,
+                int connectionNumber, string clientProvidedName, ulong deliveryTag, Exception exception);
         }
     }
 }
