@@ -36,7 +36,6 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
@@ -114,8 +113,6 @@ namespace RabbitMQ.Client.Impl
         public bool IsOpen => CloseReason is null;
 
         internal RabbitMqLoggers Loggers => _config.Loggers;
-
-        internal string LogClientProvidedName => _config.LogClientProvidedName;
 
         public int LocalPort => _frameHandler.LocalPort;
         public int RemotePort => _frameHandler.RemotePort;
@@ -309,11 +306,11 @@ namespace RabbitMQ.Client.Impl
 
                 if (_isReconnection)
                 {
-                    Log.Reestablished(_config.Loggers.Connection, _config.LogClientProvidedName, Endpoint.HostName, Endpoint.Port);
+                    Log.Reestablished(_config.Loggers, Endpoint.HostName, Endpoint.Port, LocalPort);
                 }
                 else
                 {
-                    Log.Established(_config.Loggers.Connection, _config.LogClientProvidedName, Endpoint.HostName, Endpoint.Port);
+                    Log.Established(_config.Loggers, Endpoint.HostName, Endpoint.Port, LocalPort);
                 }
                 return this;
             }
@@ -641,7 +638,7 @@ namespace RabbitMQ.Client.Impl
                 // We are quiescing, but still allow for server-close
             }
 
-            Log.ClosedByBroker(_config.Loggers.Connection, _config.LogClientProvidedName, reason.ReplyCode, reason.ReplyText);
+            Log.ClosedByBroker(_config.Loggers, reason.ReplyCode, reason.ReplyText, reason.ClassId, reason.MethodId);
             await OnShutdownAsync(reason)
                 .ConfigureAwait(false);
             await _session0.SetSessionClosingAsync(true, cancellationToken)
@@ -689,9 +686,9 @@ namespace RabbitMQ.Client.Impl
             return Interlocked.CompareExchange(ref _closeReason, reason, null) is null;
         }
 
-        private void LogCloseError(Action<ILogger, string, string, Exception> write, string error, Exception ex)
+        private void LogCloseError(Action<RabbitMqLoggers, string, Exception> write, string error, Exception ex)
         {
-            write(_config.Loggers.Connection, _config.LogClientProvidedName, error, ex);
+            write(_config.Loggers, error, ex);
 
             lock (_shutdownReport)
             {

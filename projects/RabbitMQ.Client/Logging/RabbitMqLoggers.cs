@@ -37,16 +37,19 @@ namespace RabbitMQ.Client.Logging
     // One category per area, matching the event ID ranges listed in docs/logging.md.
     internal sealed class RabbitMqLoggers
     {
-        public static readonly RabbitMqLoggers Null = new RabbitMqLoggers(NullLoggerFactory.Instance);
+        public static readonly RabbitMqLoggers Null = new RabbitMqLoggers(NullLoggerFactory.Instance, null);
 
-        public RabbitMqLoggers(ILoggerFactory factory)
+        public RabbitMqLoggers(ILoggerFactory factory, string? clientProvidedName)
         {
+            ClientProvidedName = clientProvidedName ?? "(unnamed)";
             Connection = factory.CreateLogger("RabbitMQ.Client.Connection");
             Recovery = factory.CreateLogger("RabbitMQ.Client.Recovery");
             Channel = factory.CreateLogger("RabbitMQ.Client.Channel");
             Consumer = factory.CreateLogger("RabbitMQ.Client.Consumer");
             Tracing = factory.CreateLogger("RabbitMQ.Client.Tracing");
         }
+
+        public string ClientProvidedName { get; }
 
         public ILogger Connection { get; }
 

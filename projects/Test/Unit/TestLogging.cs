@@ -79,13 +79,13 @@ namespace Test.Unit
                 (102, "ConnectionUnblocked", LogLevel.Information),
                 (103, "HeartbeatMissed", LogLevel.None),
                 (104, "ConnectionClosedByBroker", LogLevel.Warning),
-                (105, "ConnectionCloseFailed", LogLevel.Error),
+                (105, "ConnectionFailed", LogLevel.None),
                 (106, "LateChannelCloseReceived", LogLevel.Debug),
                 (107, "LateChannelCloseOkReceived", LogLevel.Debug),
                 (108, "LateFrameDiscarded", LogLevel.Debug),
                 (109, "ConnectionReestablished", LogLevel.Information),
                 (110, "HeartbeatTimedOut", LogLevel.Error),
-                (111, "SocketClosedUnexpectedly", LogLevel.Error),
+                (111, "SocketClosedUnexpectedly", LogLevel.None),
                 (112, "ProtocolError", LogLevel.Error),
                 (113, "rabbitmq.client.connection.exception", LogLevel.Warning),
                 (114, "ConnectionAttemptFailed", LogLevel.Debug),
@@ -93,24 +93,25 @@ namespace Test.Unit
                 (130, "BodyOwnerDisposeFailed", LogLevel.Error),
                 (200, "RecoveryStarted", LogLevel.Information),
                 (201, "RecoverySucceeded", LogLevel.Information),
-                (202, "RecoveryAborted", LogLevel.Warning),
                 (203, "RecoveryCancelled", LogLevel.Information),
-                (204, "ConnectionRecoveryFailed", LogLevel.Error),
-                (205, "RecoveryAttemptFailed", LogLevel.Error),
+                (204, "ConnectionRecoveryFailed", LogLevel.Warning),
+                (205, "RecoveryAttemptFailed", LogLevel.None),
                 (206, "RecoveryCleanupFailed", LogLevel.Warning),
                 (207, "RecoveryLoopFailed", LogLevel.Error),
                 (208, "RecoveryStopTimedOut", LogLevel.Warning),
-                (209, "TopologyRecoveryFailed", LogLevel.Error),
-                (210, "TopologyRecoveryAbandoned", LogLevel.Information),
-                (211, "TopologyRecoveryNotRetried", LogLevel.Information),
+                (209, "TopologyRecoveryFailed", LogLevel.Warning),
+                (210, "TopologyRecoveryAbandoned", LogLevel.Debug),
+                (211, "TopologyEntitySkipped", LogLevel.Error),
+                (212, "RecoveryNotStarted", LogLevel.Warning),
                 (300, "ChannelDisposeFailed", LogLevel.Warning),
                 (301, "ChannelDeregistrationFailed", LogLevel.Warning),
                 (302, "ChannelClosedByBroker", LogLevel.Warning),
-                (310, "CancelOkFailed", LogLevel.Error),
                 (320, "messaging.send.exception", LogLevel.None),
-                (400, "ConsumerCallbackUnhandled", LogLevel.Information),
-                (401, "ChannelShutdownUnhandled", LogLevel.Information),
+                (400, "ConsumerCallbackUnhandled", LogLevel.Debug),
+                (401, "ChannelShutdownUnhandled", LogLevel.Debug),
                 (402, "DeliveryUnhandled", LogLevel.Warning),
+                (403, "ConsumerCancelledByBroker", LogLevel.Warning),
+                (404, "CancelOkFailed", LogLevel.Error),
                 (410, "ConsumerWorkDiscarded", LogLevel.Warning),
                 (420, "ConsumerDispatcherFailed", LogLevel.Warning),
                 (430, "messaging.process.exception", LogLevel.Error),
@@ -167,7 +168,7 @@ namespace Test.Unit
         {
             var logs = new FakeLogCollector();
             using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
-            ILogger logger = withLogger ? loggerFactory.CreateLogger("RabbitMQ.Client") : NullLogger.Instance;
+            RabbitMqLoggers loggers = withLogger ? new RabbitMqLoggers(loggerFactory, "name") : RabbitMqLoggers.Null;
             string text = Guid.NewGuid().ToString("N");
             var exception = new InvalidOperationException(text);
 
@@ -175,16 +176,20 @@ namespace Test.Unit
             using var everything = new ClientEventListener(EventLevel.LogAlways);
             using var warnings = new ClientEventListener(EventLevel.Warning);
 
-            Connection.Log.LateChannelCloseReceived(logger, "name", 4321);
-            Connection.Log.LateFrameDiscarded(logger, "name", FrameType.FrameHeader, 4322);
-            FallbackConsumer.Log.ConsumerCallbackUnhandled(logger, "HandleBasicConsumeOkAsync", text);
-            FallbackConsumer.Log.DeliveryUnhandled(logger, text, 1);
-            AutorecoveringConnection.Log.RecoveryStarted(logger, "name");
-            AutorecoveringConnection.Log.RecoveryAborted(logger, "name");
-            AutorecoveringConnection.Log.TopologyRecoveryAbandoned(logger, "name", exception);
-            AutorecoveringConnection.Log.TopologyRecoveryNotRetried(logger, "name", text, exception);
-            AutorecoveringConnection.Log.ConnectionRecoveryFailed(logger, "name", exception);
-            Connection.Log.CloseFailed(logger, "name", "Unexpected exception while closing: ", exception);
+            Connection.Log.LateChannelCloseReceived(loggers, 4321);
+            Connection.Log.LateFrameDiscarded(loggers, FrameType.FrameHeader, 4322);
+            FallbackConsumer.Log.ConsumerCallbackUnhandled(loggers, 1, "HandleBasicConsumeOkAsync", "basic.consume-ok", text);
+            FallbackConsumer.Log.DeliveryUnhandled(loggers, 1, text, 1);
+            AutorecoveringConnection.Log.RecoveryStarted(loggers, 1);
+            AutorecoveringConnection.Log.RecoveryAborted();
+            AutorecoveringConnection.Log.RecoveryAttemptCancelled();
+            AutorecoveringConnection.Log.TopologyRecoveryException(exception);
+            AutorecoveringConnection.Log.TopologyRecoveryAbandoned(loggers, "queue", "q", exception);
+            AutorecoveringConnection.Log.TopologyEntitySkipped(loggers, "queue", "q", text, exception);
+            AutorecoveringConnection.Log.ConnectionRecoveryFailed(loggers, 1, TimeSpan.Zero, isClosing: true, exception);
+            AutorecoveringConnection.Log.RecoveryAttemptFailed(loggers, LogLevel.Debug, 1, TimeSpan.Zero, exception);
+            Connection.Log.Failed(loggers, "Unexpected exception while closing: ", exception);
+            Connection.Log.SocketClosedFollowUp(loggers, "follow-up", exception);
 
             (int, EventLevel, string)[] expected =
             {
@@ -194,18 +199,23 @@ namespace Test.Unit
                 (1, EventLevel.Informational, $"Unhandled HandleBasicDeliverAsync for tag {text}"),
                 (1, EventLevel.Informational, "Performing automatic recovery"),
                 (2, EventLevel.Warning, "Connection delegate was manually closed. Aborted recovery."),
+                (1, EventLevel.Informational, "Connection recovery cancelled because the connection is closing."),
+                (3, EventLevel.Error, "Topology recovery exception"),
                 (1, EventLevel.Informational, $"Recovery of a topology entity was abandoned because the connection is closing: {text}"),
                 (1, EventLevel.Informational, $"Will not retry recovery because of {text}: it's not a known problem with connectivity, ignoring it"),
                 (3, EventLevel.Error, "Connection recovery exception."),
-                (3, EventLevel.Error, "Unexpected exception while closing: ")
+                (3, EventLevel.Error, "Exception when recovering connection. Will try again after retry interval."),
+                (3, EventLevel.Error, "Unexpected exception while closing: "),
+                (3, EventLevel.Error, "follow-up")
             };
             (int, EventLevel, string)[] written = everything.Events
                 .Select(e => (e.EventId, e.Level, (string)e.Payload![0]!))
                 .ToArray();
             Assert.All(expected, e => Assert.Contains(e, written));
-            Assert.Equal(2, everything.Events.Count(e => e.EventId == 3
+            Assert.Equal(5, everything.Events.Count(e => e.EventId == 3
                 && Equals(((IDictionary<string, object?>)e.Payload![1]!)["Message"], text)));
-            Assert.Equal(withLogger ? expected.Length : 0, logs.Count);
+            // Four of the calls above write to the event source only.
+            Assert.Equal(withLogger ? expected.Length - 4 : 0, logs.Count);
         }
 
         [Fact]
@@ -213,7 +223,7 @@ namespace Test.Unit
         {
             var logs = new FakeLogCollector();
             using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
-            IAsyncBasicConsumer consumer = new FallbackConsumer(loggerFactory.CreateLogger("RabbitMQ.Client"));
+            IAsyncBasicConsumer consumer = new FallbackConsumer(new RabbitMqLoggers(loggerFactory, "orders"), channel: null);
 
             consumer.HandleBasicDeliverAsync("tag", 7, false, "exchange", "key", new BasicProperties(), default);
 
@@ -260,7 +270,7 @@ namespace Test.Unit
             var resolver = new DefaultEndpointResolver(new[] { new AmqpTcpEndpoint("host.example", 1234) });
 
             await Assert.ThrowsAsync<AggregateException>(() => resolver.SelectOneAsync<int>(
-                (_, _) => throw new InvalidOperationException(), new RabbitMqLoggers(loggerFactory), "orders", default));
+                (_, _) => throw new InvalidOperationException(), new RabbitMqLoggers(loggerFactory, "orders"), default));
 
             FakeLogRecord entry = Assert.Single(logs.GetSnapshot());
             Assert.Equal(LogLevel.Debug, entry.Level);
@@ -283,7 +293,7 @@ namespace Test.Unit
 
             string connected = await resolver.SelectOneAsync(
                 (endpoint, _) => Task.FromResult(endpoint!.Ssl.Enabled ? "" : endpoint.HostName),
-                RabbitMqLoggers.Null, "orders", default);
+                RabbitMqLoggers.Null, default);
 
             Assert.Equal("good.example", connected);
         }
@@ -301,7 +311,7 @@ namespace Test.Unit
                 cts.Cancel();
                 token.ThrowIfCancellationRequested();
                 return Task.FromResult(0);
-            }, new RabbitMqLoggers(loggerFactory), "orders", cts.Token));
+            }, new RabbitMqLoggers(loggerFactory, "orders"), cts.Token));
 
             Assert.Empty(logs.GetSnapshot());
         }

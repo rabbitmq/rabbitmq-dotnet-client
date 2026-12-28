@@ -44,13 +44,12 @@ namespace RabbitMQ.Client
         public static Task<T> SelectOneAsync<T>(this IEndpointResolver resolver,
             Func<AmqpTcpEndpoint, CancellationToken, Task<T>> selector, CancellationToken cancellationToken)
         {
-            return resolver.SelectOneAsync(selector, RabbitMqLoggers.Null, ConnectionConfig.ToLogName(null),
-                cancellationToken);
+            return resolver.SelectOneAsync(selector, RabbitMqLoggers.Null, cancellationToken);
         }
 
         internal static async Task<T> SelectOneAsync<T>(this IEndpointResolver resolver,
             Func<AmqpTcpEndpoint, CancellationToken, Task<T>> selector, RabbitMqLoggers loggers,
-            string clientProvidedName, CancellationToken cancellationToken)
+            CancellationToken cancellationToken)
         {
             var exceptions = new List<Exception>();
             foreach (AmqpTcpEndpoint ep in resolver.All())
@@ -78,15 +77,13 @@ namespace RabbitMQ.Client
                      * later endpoint succeeds, the overall operation succeeded, and only the
                      * individual attempt failed.
                      */
-                    bool isLogged = Connection.Log.ConnectionAttemptFailed(loggers.Connection, clientProvidedName,
-                        ep, ex);
+                    bool isLogged = Connection.Log.ConnectionAttemptFailed(loggers, ep, ex);
                     tcpConnectionActivity.SetActivityError(ex, isLogged);
                     exceptions.Add(ex);
                 }
                 catch (Exception e)
                 {
-                    bool isLogged = Connection.Log.ConnectionAttemptFailed(loggers.Connection, clientProvidedName,
-                        ep, e);
+                    bool isLogged = Connection.Log.ConnectionAttemptFailed(loggers, ep, e);
                     tcpConnectionActivity.SetActivityError(e, isLogged);
                     exceptions.Add(e);
                 }

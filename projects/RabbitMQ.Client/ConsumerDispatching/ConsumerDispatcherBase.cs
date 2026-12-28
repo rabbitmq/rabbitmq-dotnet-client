@@ -45,10 +45,11 @@ namespace RabbitMQ.Client.ConsumerDispatching
 
         public IAsyncBasicConsumer? DefaultConsumer { get; set; }
 
-        protected ConsumerDispatcherBase(RabbitMqLoggers loggers)
+        protected ConsumerDispatcherBase(Impl.Channel? channel)
         {
-            Loggers = loggers;
-            _fallbackConsumer = new FallbackConsumer(loggers.Consumer);
+            // Null in benchmarks and tests only.
+            Loggers = channel?.Loggers ?? RabbitMqLoggers.Null;
+            _fallbackConsumer = new FallbackConsumer(Loggers, channel);
         }
 
         protected RabbitMqLoggers Loggers { get; }

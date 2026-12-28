@@ -105,8 +105,12 @@ namespace RabbitMQ.Client.Impl
                     else
                     {
                         _missedHeartbeats++;
-                        Log.HeartbeatMissed(_config.Loggers.Connection, _missedHeartbeats == 1 ? LogLevel.Debug : LogLevel.Warning,
-                            _config.LogClientProvidedName, _missedHeartbeats);
+                        // The third miss closes the connection, and event 110 reports it.
+                        if (_missedHeartbeats <= 2)
+                        {
+                            Log.HeartbeatMissed(_config.Loggers, _missedHeartbeats == 1 ? LogLevel.Debug : LogLevel.Warning,
+                                _missedHeartbeats);
+                        }
                     }
 
                     // We need to wait for at least two complete heartbeat setting

@@ -665,8 +665,7 @@ namespace RabbitMQ.Client
                     }
 
                     IFrameHandler frameHandler = await endpointResolver
-                        .SelectOneAsync(config.FrameHandlerFactoryAsync, config.Loggers, config.LogClientProvidedName,
-                            cancellationToken)
+                        .SelectOneAsync(config.FrameHandlerFactoryAsync, config.Loggers, cancellationToken)
                         .ConfigureAwait(false);
                     connectionActivity?.SetNetworkTags(frameHandler);
                     var c = new Connection(config, frameHandler);
@@ -687,8 +686,7 @@ namespace RabbitMQ.Client
                 // matches what the caller observes rather than splitting one outcome across
                 // two buckets. See issue #1967.
                 var brokerUnreachableException = new BrokerUnreachableException(ex);
-                bool isLogged = Connection.Log.ConnectionFailed(config.Loggers.Connection, config.LogClientProvidedName,
-                    brokerUnreachableException);
+                bool isLogged = Connection.Log.ConnectionFailed(config.Loggers, brokerUnreachableException);
                 connectionActivity.SetActivityError(brokerUnreachableException, isLogged);
                 throw brokerUnreachableException;
             }
@@ -696,7 +694,7 @@ namespace RabbitMQ.Client
 
         private ConnectionConfig CreateConfig(string? clientProvidedName)
         {
-            var loggers = new RabbitMqLoggers(LoggerFactory ?? NullLoggerFactory.Instance);
+            var loggers = new RabbitMqLoggers(LoggerFactory ?? NullLoggerFactory.Instance, clientProvidedName);
             return new ConnectionConfig(
                 VirtualHost,
                 UserName,
@@ -718,17 +716,16 @@ namespace RabbitMQ.Client
                 RequestedConnectionTimeout,
                 ConsumerDispatchConcurrency,
                 TracingOptions?.Copy(),
-                (endpoint, cancellationToken) => CreateFrameHandlerAsync(endpoint, cancellationToken, loggers.Connection,
-                    ConnectionConfig.ToLogName(clientProvidedName)),
+                (endpoint, cancellationToken) => CreateFrameHandlerAsync(endpoint, cancellationToken, loggers),
                 loggers);
         }
 
         internal async Task<IFrameHandler> CreateFrameHandlerAsync(
-            AmqpTcpEndpoint endpoint, CancellationToken cancellationToken, ILogger logger, string clientProvidedName)
+            AmqpTcpEndpoint endpoint, CancellationToken cancellationToken, RabbitMqLoggers loggers)
         {
             cancellationToken.ThrowIfCancellationRequested();
             SocketFrameHandler frameHandler = await SocketFrameHandler
-                .CreateAsync(endpoint, SocketFactory, RequestedConnectionTimeout, cancellationToken, logger, clientProvidedName)
+                .CreateAsync(endpoint, SocketFactory, RequestedConnectionTimeout, cancellationToken, loggers)
                 .ConfigureAwait(false);
             return ConfigureFrameHandler(frameHandler);
         }

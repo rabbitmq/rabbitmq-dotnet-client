@@ -835,6 +835,10 @@ namespace RabbitMQ.Client.Impl
         {
             string consumerTag = new BasicCancel(cmd.MethodSpan)._consumerTag;
             bool registered = ConsumerDispatcher.IsRegisteredConsumer(consumerTag);
+            if (registered)
+            {
+                Log.ConsumerCancelledByBroker(Loggers, Session.ChannelNumber, consumerTag);
+            }
 
             // Queued before the consumer hears of the cancel, and not awaited: the reply must stay
             // ahead of a re-consume under the same tag, and the receive loop must not wait for room
@@ -866,7 +870,7 @@ namespace RabbitMQ.Client.Impl
             }
             catch (Exception ex)
             {
-                Log.CancelOkFailed(Loggers.Channel, ex);
+                Log.CancelOkFailed(Loggers, Session.ChannelNumber, consumerTag, ex);
             }
         }
 
@@ -913,8 +917,8 @@ namespace RabbitMQ.Client.Impl
                     channelClose._replyText,
                     channelClose._classId,
                     channelClose._methodId));
-                Log.ClosedByBroker(Loggers.Channel, Session.Connection.LogClientProvidedName, ChannelNumber,
-                    channelClose._replyCode, channelClose._replyText);
+                Log.ClosedByBroker(Loggers, Session.ChannelNumber, channelClose._replyCode, channelClose._replyText,
+                    channelClose._classId, channelClose._methodId);
 
                 await Session.CloseAsync(_closeReason, notify: false)
                     .ConfigureAwait(false);
@@ -2053,33 +2057,49 @@ namespace RabbitMQ.Client.Impl
 
         private static partial class Log
         {
-            public static void CancelOkFailed(ILogger logger, Exception exception)
+            public static void ConsumerCancelledByBroker(RabbitMqLoggers loggers, int channelNumber, string consumerTag) =>
+                WriteConsumerCancelledByBroker(loggers.Consumer, consumerTag, channelNumber, loggers.ClientProvidedName);
+
+            [LoggerMessage(EventId = 403, EventName = "ConsumerCancelledByBroker", Level = LogLevel.Warning,
+                Message = "The broker cancelled consumer {ConsumerTag} on channel {ChannelNumber} of connection {ClientProvidedName}")]
+            private static partial void WriteConsumerCancelledByBroker(ILogger logger, string consumerTag, int channelNumber,
+                string clientProvidedName);
+
+            public static void CancelOkFailed(RabbitMqLoggers loggers, int channelNumber, string consumerTag, Exception exception)
             {
                 ESLog.Error("Sending basic.cancel-ok failed unexpectedly.", exception);
-                WriteCancelOkFailed(logger, exception);
+                WriteCancelOkFailed(loggers.Consumer, consumerTag, channelNumber, loggers.ClientProvidedName, exception);
             }
 
-            [LoggerMessage(EventId = 310, EventName = "CancelOkFailed", Level = LogLevel.Error,
-                Message = "Sending basic.cancel-ok failed unexpectedly")]
-            private static partial void WriteCancelOkFailed(ILogger logger, Exception exception);
+            [LoggerMessage(EventId = 404, EventName = "CancelOkFailed", Level = LogLevel.Error,
+                Message = "Could not acknowledge the broker's cancellation of consumer {ConsumerTag} on channel {ChannelNumber} of connection {ClientProvidedName}")]
+            private static partial void WriteCancelOkFailed(ILogger logger, string consumerTag, int channelNumber,
+                string clientProvidedName, Exception exception);
+
+            public static void ClosedByBroker(RabbitMqLoggers loggers, int channelNumber, ushort replyCode, string replyText,
+                ushort classId, ushort methodId) =>
+                WriteClosedByBroker(loggers.Channel, channelNumber, loggers.ClientProvidedName, replyCode, replyText, classId,
+                    methodId);
 
             [LoggerMessage(EventId = 302, EventName = "ChannelClosedByBroker", Level = LogLevel.Warning,
-                Message = "Channel {ChannelNumber} of connection {ClientProvidedName} closed by the broker: {ReplyCode} {ReplyText}")]
-            public static partial void ClosedByBroker(ILogger logger, string clientProvidedName, int channelNumber,
-                ushort replyCode, string replyText);
+                Message = "The broker closed channel {ChannelNumber} of connection {ClientProvidedName}: {ReplyCode} {ReplyText} (class {ClassId}, method {MethodId})")]
+            private static partial void WriteClosedByBroker(ILogger logger, int channelNumber, string clientProvidedName,
+                ushort replyCode, string replyText, ushort classId, ushort methodId);
 
-            public static bool PublishFailed(ILogger logger, bool isChannelOpen, string exchange, string routingKey, Exception exception)
+            public static bool PublishFailed(RabbitMqLoggers loggers, int channelNumber, bool isChannelOpen, string exchange,
+                string routingKey, Exception exception)
             {
                 // A closed channel fails every publish, and what closed it is already logged.
                 LogLevel level = isChannelOpen ? LogLevel.Warning : LogLevel.Debug;
-                WritePublishFailed(logger, level, exchange, routingKey, exception);
-                return logger.IsEnabled(level);
+                WritePublishFailed(loggers.Channel, level, exchange, routingKey, channelNumber, loggers.ClientProvidedName,
+                    exception);
+                return loggers.Channel.IsEnabled(level);
             }
 
             [LoggerMessage(EventId = 320, EventName = "messaging.send.exception",
-                Message = "Publishing to exchange '{Exchange}' with routing key '{RoutingKey}' failed")]
+                Message = "Publishing to exchange '{Exchange}' with routing key '{RoutingKey}' on channel {ChannelNumber} of connection {ClientProvidedName} failed")]
             private static partial void WritePublishFailed(ILogger logger, LogLevel level, string exchange, string routingKey,
-                Exception exception);
+                int channelNumber, string clientProvidedName, Exception exception);
         }
     }
 }

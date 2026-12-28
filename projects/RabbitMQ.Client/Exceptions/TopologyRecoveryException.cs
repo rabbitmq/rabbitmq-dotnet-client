@@ -38,5 +38,8 @@ namespace RabbitMQ.Client.Exceptions
         public TopologyRecoveryException(string message, Exception cause) : base(message, cause)
         {
         }
+
+        // Event 209 has reported it, so the failed attempt it ends is not reported again.
+        internal bool IsReportedAsRetried { get; set; }
     }
 }

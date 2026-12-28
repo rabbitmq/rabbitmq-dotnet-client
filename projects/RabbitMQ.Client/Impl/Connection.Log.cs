@@ -40,134 +40,173 @@ namespace RabbitMQ.Client.Impl
         // 1xx: connections. IDs are unique across the client, see TestLogging.EventIdsAndNamesAreStable_GH357.
         internal static partial class Log
         {
+            public static void Established(RabbitMqLoggers loggers, string host, int port, int localPort) =>
+                WriteEstablished(loggers.Connection, loggers.ClientProvidedName, host, port, localPort);
+
             [LoggerMessage(EventId = 100, EventName = "ConnectionEstablished", Level = LogLevel.Information,
-                Message = "Connection {ClientProvidedName} established to {Host}:{Port}")]
-            public static partial void Established(ILogger logger, string clientProvidedName, string host, int port);
+                Message = "Connection {ClientProvidedName} established to {Host}:{Port} from local port {LocalPort}")]
+            private static partial void WriteEstablished(ILogger logger, string clientProvidedName, string host, int port,
+                int localPort);
+
+            public static void Blocked(RabbitMqLoggers loggers, string reason) =>
+                WriteBlocked(loggers.Connection, loggers.ClientProvidedName, reason);
 
             [LoggerMessage(EventId = 101, EventName = "ConnectionBlocked", Level = LogLevel.Warning,
-                Message = "Connection {ClientProvidedName} blocked by the broker: {Reason}")]
-            public static partial void Blocked(ILogger logger, string clientProvidedName, string reason);
+                Message = "The broker blocked connection {ClientProvidedName}: {Reason}")]
+            private static partial void WriteBlocked(ILogger logger, string clientProvidedName, string reason);
+
+            public static void Unblocked(RabbitMqLoggers loggers) =>
+                WriteUnblocked(loggers.Connection, loggers.ClientProvidedName);
 
             [LoggerMessage(EventId = 102, EventName = "ConnectionUnblocked", Level = LogLevel.Information,
-                Message = "Connection {ClientProvidedName} unblocked by the broker")]
-            public static partial void Unblocked(ILogger logger, string clientProvidedName);
+                Message = "The broker unblocked connection {ClientProvidedName}")]
+            private static partial void WriteUnblocked(ILogger logger, string clientProvidedName);
+
+            public static void HeartbeatMissed(RabbitMqLoggers loggers, LogLevel level, int missedHeartbeats) =>
+                WriteHeartbeatMissed(loggers.Connection, level, loggers.ClientProvidedName, missedHeartbeats);
 
             [LoggerMessage(EventId = 103, EventName = "HeartbeatMissed",
-                Message = "Connection {ClientProvidedName} missed {MissedHeartbeats} consecutive heartbeats")]
-            public static partial void HeartbeatMissed(ILogger logger, LogLevel level, string clientProvidedName, int missedHeartbeats);
+                Message = "Nothing has arrived on connection {ClientProvidedName}; heartbeat intervals without traffic in a row: {MissedHeartbeats}")]
+            private static partial void WriteHeartbeatMissed(ILogger logger, LogLevel level, string clientProvidedName,
+                int missedHeartbeats);
+
+            public static void ClosedByBroker(RabbitMqLoggers loggers, ushort replyCode, string replyText, ushort classId,
+                ushort methodId) =>
+                WriteClosedByBroker(loggers.Connection, loggers.ClientProvidedName, replyCode, replyText, classId, methodId);
 
             [LoggerMessage(EventId = 104, EventName = "ConnectionClosedByBroker", Level = LogLevel.Warning,
-                Message = "Connection {ClientProvidedName} closed by the broker: {ReplyCode} {ReplyText}")]
-            public static partial void ClosedByBroker(ILogger logger, string clientProvidedName, ushort replyCode, string replyText);
+                Message = "The broker closed connection {ClientProvidedName}: {ReplyCode} {ReplyText} (class {ClassId}, method {MethodId})")]
+            private static partial void WriteClosedByBroker(ILogger logger, string clientProvidedName, ushort replyCode,
+                string replyText, ushort classId, ushort methodId);
 
-            public static void CloseFailed(ILogger logger, string clientProvidedName, string eventSourceText, Exception exception)
+            public static void Failed(RabbitMqLoggers loggers, string eventSourceText, Exception exception) =>
+                Failed(loggers, LogLevel.Error, eventSourceText, exception);
+
+            // The FollowUp variants are for a failure that event 110 or 120 has already reported.
+            public static void FailedFollowUp(RabbitMqLoggers loggers, string eventSourceText, Exception exception) =>
+                Failed(loggers, LogLevel.Debug, eventSourceText, exception);
+
+            private static void Failed(RabbitMqLoggers loggers, LogLevel level, string eventSourceText, Exception exception)
             {
                 ESLog.Error(eventSourceText, exception);
-                // Only the event source and the shutdown report keep a trailing separator.
-                WriteCloseFailed(logger, clientProvidedName, eventSourceText.TrimEnd(':', ' '), exception);
+                WriteFailed(loggers.Connection, level, loggers.ClientProvidedName, exception);
             }
 
-            [LoggerMessage(EventId = 105, EventName = "ConnectionCloseFailed", Level = LogLevel.Error,
-                Message = "Connection {ClientProvidedName} closing or failed: {Reason}")]
-            private static partial void WriteCloseFailed(ILogger logger, string clientProvidedName, string reason, Exception exception);
+            [LoggerMessage(EventId = 105, EventName = "ConnectionFailed",
+                Message = "Connection {ClientProvidedName} failed or did not close cleanly")]
+            private static partial void WriteFailed(ILogger logger, LogLevel level, string clientProvidedName, Exception exception);
 
-            public static void LateChannelCloseReceived(ILogger logger, string clientProvidedName, int channelNumber)
+            public static void LateChannelCloseReceived(RabbitMqLoggers loggers, int channelNumber)
             {
                 if (RabbitMqClientEventSource.Log.IsEnabled())
                 {
                     ESLog.Info("Received channel.close for channel {0} after its session was removed; sending channel.close-ok.", channelNumber);
                 }
-                WriteLateChannelCloseReceived(logger, clientProvidedName, channelNumber);
+                WriteLateChannelCloseReceived(loggers.Connection, loggers.ClientProvidedName, channelNumber);
             }
 
             [LoggerMessage(EventId = 106, EventName = "LateChannelCloseReceived", Level = LogLevel.Debug,
-                Message = "Connection {ClientProvidedName} received channel.close for channel {ChannelNumber} after its session was removed; sending channel.close-ok")]
+                Message = "Connection {ClientProvidedName} received channel.close for channel {ChannelNumber}, which is already gone; acknowledging it")]
             private static partial void WriteLateChannelCloseReceived(ILogger logger, string clientProvidedName, int channelNumber);
 
-            public static void LateChannelCloseOkReceived(ILogger logger, string clientProvidedName, int channelNumber)
+            public static void LateChannelCloseOkReceived(RabbitMqLoggers loggers, int channelNumber)
             {
                 if (RabbitMqClientEventSource.Log.IsEnabled())
                 {
                     ESLog.Info("Received late channel.close-ok for channel {0}; releasing reserved channel number.", channelNumber);
                 }
-                WriteLateChannelCloseOkReceived(logger, clientProvidedName, channelNumber);
+                WriteLateChannelCloseOkReceived(loggers.Connection, loggers.ClientProvidedName, channelNumber);
             }
 
             [LoggerMessage(EventId = 107, EventName = "LateChannelCloseOkReceived", Level = LogLevel.Debug,
-                Message = "Connection {ClientProvidedName} received late channel.close-ok for channel {ChannelNumber}; releasing reserved channel number")]
+                Message = "Connection {ClientProvidedName} received a late channel.close-ok for channel {ChannelNumber}; the number can be used again")]
             private static partial void WriteLateChannelCloseOkReceived(ILogger logger, string clientProvidedName, int channelNumber);
 
-            public static void LateFrameDiscarded(ILogger logger, string clientProvidedName, FrameType frameType, int channelNumber)
+            public static void LateFrameDiscarded(RabbitMqLoggers loggers, FrameType frameType, int channelNumber)
             {
                 if (RabbitMqClientEventSource.Log.IsEnabled())
                 {
                     ESLog.Info("Discarding frame type {0} for channel {1} after its session was removed.", frameType, channelNumber);
                 }
-                WriteLateFrameDiscarded(logger, clientProvidedName, frameType, channelNumber);
+                WriteLateFrameDiscarded(loggers.Connection, loggers.ClientProvidedName, frameType, channelNumber);
             }
 
             [LoggerMessage(EventId = 108, EventName = "LateFrameDiscarded", Level = LogLevel.Debug,
-                Message = "Connection {ClientProvidedName} discarded frame type {FrameType} for channel {ChannelNumber} after its session was removed")]
+                Message = "Connection {ClientProvidedName} discarded a frame of type {FrameType} for channel {ChannelNumber}, which is already gone")]
             private static partial void WriteLateFrameDiscarded(ILogger logger, string clientProvidedName, FrameType frameType, int channelNumber);
 
-            [LoggerMessage(EventId = 109, EventName = "ConnectionReestablished", Level = LogLevel.Information,
-                Message = "Connection {ClientProvidedName} re-established to {Host}:{Port} by automatic recovery")]
-            public static partial void Reestablished(ILogger logger, string clientProvidedName, string host, int port);
+            public static void Reestablished(RabbitMqLoggers loggers, string host, int port, int localPort) =>
+                WriteReestablished(loggers.Connection, loggers.ClientProvidedName, host, port, localPort);
 
-            public static void HeartbeatTimedOut(ILogger logger, string clientProvidedName, string eventSourceText, Exception exception)
+            [LoggerMessage(EventId = 109, EventName = "ConnectionReestablished", Level = LogLevel.Information,
+                Message = "Connection {ClientProvidedName} re-established to {Host}:{Port} from local port {LocalPort} by automatic recovery")]
+            private static partial void WriteReestablished(ILogger logger, string clientProvidedName, string host, int port,
+                int localPort);
+
+            public static void HeartbeatTimedOut(RabbitMqLoggers loggers, string eventSourceText, Exception exception)
             {
                 ESLog.Error(eventSourceText, exception);
-                WriteHeartbeatTimedOut(logger, clientProvidedName, exception);
+                WriteHeartbeatTimedOut(loggers.Connection, loggers.ClientProvidedName, exception);
             }
 
             [LoggerMessage(EventId = 110, EventName = "HeartbeatTimedOut", Level = LogLevel.Error,
-                Message = "Connection {ClientProvidedName} is closing because the broker stopped sending heartbeats")]
+                Message = "Closing connection {ClientProvidedName} because nothing arrived from the broker for several heartbeat intervals")]
             private static partial void WriteHeartbeatTimedOut(ILogger logger, string clientProvidedName, Exception exception);
 
-            public static void SocketClosedUnexpectedly(ILogger logger, string clientProvidedName, string eventSourceText, Exception exception)
+            public static void SocketClosedUnexpectedly(RabbitMqLoggers loggers, string eventSourceText, Exception exception) =>
+                SocketClosedUnexpectedly(loggers, LogLevel.Error, eventSourceText, exception);
+
+            public static void SocketClosedFollowUp(RabbitMqLoggers loggers, string eventSourceText, Exception exception) =>
+                SocketClosedUnexpectedly(loggers, LogLevel.Debug, eventSourceText, exception);
+
+            private static void SocketClosedUnexpectedly(RabbitMqLoggers loggers, LogLevel level, string eventSourceText,
+                Exception exception)
             {
                 ESLog.Error(eventSourceText, exception);
-                WriteSocketClosedUnexpectedly(logger, clientProvidedName, exception);
+                WriteSocketClosedUnexpectedly(loggers.Connection, level, loggers.ClientProvidedName, exception);
             }
 
-            [LoggerMessage(EventId = 111, EventName = "SocketClosedUnexpectedly", Level = LogLevel.Error,
-                Message = "Connection {ClientProvidedName} socket closed unexpectedly")]
-            private static partial void WriteSocketClosedUnexpectedly(ILogger logger, string clientProvidedName, Exception exception);
+            [LoggerMessage(EventId = 111, EventName = "SocketClosedUnexpectedly",
+                Message = "The socket of connection {ClientProvidedName} closed unexpectedly")]
+            private static partial void WriteSocketClosedUnexpectedly(ILogger logger, LogLevel level, string clientProvidedName,
+                Exception exception);
 
-            public static void ProtocolError(ILogger logger, string clientProvidedName, string eventSourceText, Exception exception)
+            public static void ProtocolError(RabbitMqLoggers loggers, string eventSourceText, Exception exception)
             {
                 ESLog.Error(eventSourceText, exception);
-                WriteProtocolError(logger, clientProvidedName, exception);
+                ProtocolError(loggers, exception);
             }
+
+            public static void ProtocolError(RabbitMqLoggers loggers, Exception exception) =>
+                WriteProtocolError(loggers.Connection, loggers.ClientProvidedName, exception);
 
             [LoggerMessage(EventId = 112, EventName = "ProtocolError", Level = LogLevel.Error,
                 Message = "Connection {ClientProvidedName} failed with a protocol error")]
-            internal static partial void WriteProtocolError(ILogger logger, string clientProvidedName, Exception exception);
+            private static partial void WriteProtocolError(ILogger logger, string clientProvidedName, Exception exception);
 
-            public static bool ConnectionFailed(ILogger logger, string clientProvidedName, Exception exception)
+            public static bool ConnectionFailed(RabbitMqLoggers loggers, Exception exception)
             {
-                WriteConnectionFailed(logger, clientProvidedName, exception);
-                return logger.IsEnabled(LogLevel.Warning);
+                WriteConnectionFailed(loggers.Connection, loggers.ClientProvidedName, exception);
+                return loggers.Connection.IsEnabled(LogLevel.Warning);
             }
 
             [LoggerMessage(EventId = 113, EventName = "rabbitmq.client.connection.exception", Level = LogLevel.Warning,
                 Message = "Connection {ClientProvidedName} could not be established")]
             private static partial void WriteConnectionFailed(ILogger logger, string clientProvidedName, Exception exception);
 
-            public static bool ConnectionAttemptFailed(ILogger logger, string clientProvidedName, AmqpTcpEndpoint? endpoint,
-                Exception exception)
+            public static bool ConnectionAttemptFailed(RabbitMqLoggers loggers, AmqpTcpEndpoint? endpoint, Exception exception)
             {
                 // Must not throw, or the other endpoints are not tried. Port reads Ssl when unset, and Ssl can be null. #2132
                 int? port = endpoint is not null
                     && (endpoint.PortOrMinusOne != AmqpTcpEndpoint.UseDefaultPort || endpoint.Ssl is not null)
                     ? endpoint.Port
                     : null;
-                WriteConnectionAttemptFailed(logger, clientProvidedName, endpoint?.HostName, port, exception);
-                return logger.IsEnabled(LogLevel.Debug);
+                WriteConnectionAttemptFailed(loggers.Connection, loggers.ClientProvidedName, endpoint?.HostName, port, exception);
+                return loggers.Connection.IsEnabled(LogLevel.Debug);
             }
 
             [LoggerMessage(EventId = 114, EventName = "ConnectionAttemptFailed", Level = LogLevel.Debug,
-                Message = "Connection {ClientProvidedName} attempt to {Host}:{Port} failed")]
+                Message = "Connection {ClientProvidedName} could not connect to {Host}:{Port}")]
             private static partial void WriteConnectionAttemptFailed(ILogger logger, string clientProvidedName, string? host, int? port,
                 Exception exception);
         }

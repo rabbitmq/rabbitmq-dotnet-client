@@ -216,7 +216,7 @@ namespace RabbitMQ.Client.Impl
                         ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
                     if (!isCallerCancellation)
                     {
-                        bool isLogged = Log.PublishFailed(Loggers.Channel, IsOpen, exchange, routingKey, ex);
+                        bool isLogged = Log.PublishFailed(Loggers, Session.ChannelNumber, IsOpen, exchange, routingKey, ex);
                         sendActivity.SetActivityError(ex, isLogged);
                         recordedSendError = ex;
                     }
@@ -264,7 +264,7 @@ namespace RabbitMQ.Client.Impl
                     }
                     catch (Exception ex) when (!ReferenceEquals(ex, recordedSendError))
                     {
-                        bool isLogged = Log.PublishFailed(Loggers.Channel, IsOpen, exchange, routingKey, ex);
+                        bool isLogged = Log.PublishFailed(Loggers, Session.ChannelNumber, IsOpen, exchange, routingKey, ex);
                         sendActivity.SetActivityError(ex, isLogged);
                         throw;
                     }
@@ -375,7 +375,7 @@ namespace RabbitMQ.Client.Impl
                         ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
                     if (!isCallerCancellation)
                     {
-                        bool isLogged = Log.PublishFailed(Loggers.Channel, IsOpen, exchange, routingKey, ex);
+                        bool isLogged = Log.PublishFailed(Loggers, Session.ChannelNumber, IsOpen, exchange, routingKey, ex);
                         sendActivity.SetActivityError(ex, isLogged);
                         recordedSendError = ex;
                     }
@@ -423,7 +423,7 @@ namespace RabbitMQ.Client.Impl
                     }
                     catch (Exception ex) when (!ReferenceEquals(ex, recordedSendError))
                     {
-                        bool isLogged = Log.PublishFailed(Loggers.Channel, IsOpen, exchange, routingKey, ex);
+                        bool isLogged = Log.PublishFailed(Loggers, Session.ChannelNumber, IsOpen, exchange, routingKey, ex);
                         sendActivity.SetActivityError(ex, isLogged);
                         throw;
                     }

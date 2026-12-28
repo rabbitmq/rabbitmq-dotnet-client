@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
@@ -10,6 +11,9 @@ namespace RabbitMQ.Client.ConsumerDispatching
 {
     internal sealed partial class AsyncConsumerDispatcher : ConsumerDispatcherChannelBase
     {
+        private int _stoppedWorkers;
+        private int _discardedCount;
+
         internal AsyncConsumerDispatcher(Channel channel, ushort concurrency)
             : base(channel, concurrency)
         {
@@ -68,7 +72,8 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                                  */
                                                 if (!(e is OperationCanceledException && work.CancellationToken.IsCancellationRequested))
                                                 {
-                                                    bool isLogged = Log.ProcessFailed(Loggers.Consumer, e);
+                                                    bool isLogged = Log.ProcessFailed(Loggers, LogChannelNumber, work.ConsumerTag!,
+                                                        work.DeliveryTag, e);
                                                     activity.SetActivityError(e, isLogged);
                                                 }
                                                 throw;
@@ -115,40 +120,55 @@ namespace RabbitMQ.Client.ConsumerDispatching
             }
             finally
             {
+                int discarded = 0;
                 while (_reader.TryRead(out WorkStruct work))
                 {
                     using (work)
                     {
-                        Log.ConsumerWorkDiscarded(Loggers.Consumer, work.WorkType, work.ConsumerTag);
+                        Log.ConsumerWorkDiscarded(work.WorkType);
+                        discarded++;
                     }
+                }
+
+                // The last worker to stop writes one record for all of them.
+                Interlocked.Add(ref _discardedCount, discarded);
+                if (Interlocked.Increment(ref _stoppedWorkers) == Concurrency && Volatile.Read(ref _discardedCount) > 0)
+                {
+                    Log.ConsumerWorkDiscardedSummary(Loggers, LogChannelNumber, _discardedCount);
                 }
             }
         }
 
         private static partial class Log
         {
-            public static void ConsumerWorkDiscarded(ILogger logger, WorkType workType, string? consumerTag)
+            public static void ConsumerWorkDiscarded(WorkType workType)
             {
                 if (RabbitMqClientEventSource.Log.IsEnabled())
                 {
                     ESLog.Warn($"discarding consumer work: {workType}");
                 }
-                WriteConsumerWorkDiscarded(logger, workType, consumerTag);
             }
 
-            [LoggerMessage(EventId = 410, EventName = "ConsumerWorkDiscarded", Level = LogLevel.Warning,
-                Message = "Discarded consumer work {WorkType} for consumer tag {ConsumerTag}")]
-            private static partial void WriteConsumerWorkDiscarded(ILogger logger, WorkType workType, string? consumerTag);
+            public static void ConsumerWorkDiscardedSummary(RabbitMqLoggers loggers, int channelNumber, int discardedCount) =>
+                WriteConsumerWorkDiscarded(loggers.Consumer, discardedCount, channelNumber, loggers.ClientProvidedName);
 
-            public static bool ProcessFailed(ILogger logger, Exception exception)
+            [LoggerMessage(EventId = 410, EventName = "ConsumerWorkDiscarded", Level = LogLevel.Warning,
+                Message = "Discarded {DiscardedCount} pending consumer callbacks on channel {ChannelNumber} of connection {ClientProvidedName} while shutting down")]
+            private static partial void WriteConsumerWorkDiscarded(ILogger logger, int discardedCount, int channelNumber,
+                string clientProvidedName);
+
+            public static bool ProcessFailed(RabbitMqLoggers loggers, int channelNumber, string consumerTag, ulong deliveryTag,
+                Exception exception)
             {
-                WriteProcessFailed(logger, exception);
-                return logger.IsEnabled(LogLevel.Error);
+                WriteProcessFailed(loggers.Consumer, consumerTag, channelNumber, loggers.ClientProvidedName, deliveryTag,
+                    exception);
+                return loggers.Consumer.IsEnabled(LogLevel.Error);
             }
 
             [LoggerMessage(EventId = 430, EventName = "messaging.process.exception", Level = LogLevel.Error,
-                Message = "RabbitMQ consumer failed to process a message")]
-            private static partial void WriteProcessFailed(ILogger logger, Exception exception);
+                Message = "The delivery callback of consumer {ConsumerTag} on channel {ChannelNumber} of connection {ClientProvidedName} threw while handling delivery {DeliveryTag}")]
+            private static partial void WriteProcessFailed(ILogger logger, string consumerTag, int channelNumber,
+                string clientProvidedName, ulong deliveryTag, Exception exception);
         }
     }
 }

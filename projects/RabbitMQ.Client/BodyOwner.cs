@@ -77,7 +77,7 @@ namespace RabbitMQ.Client
             }
 
             [LoggerMessage(EventId = 130, EventName = "BodyOwnerDisposeFailed", Level = LogLevel.Error,
-                Message = "A message body owner threw from Dispose")]
+                Message = "Disposing the owner of a published message body failed")]
             private static partial void WriteBodyOwnerDisposeFailed(ILogger logger, Exception exception);
         }
     }

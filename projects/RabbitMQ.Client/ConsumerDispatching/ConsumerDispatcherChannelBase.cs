@@ -57,10 +57,8 @@ namespace RabbitMQ.Client.ConsumerDispatching
         private readonly CancellationToken _shutdownToken;
 
         // Tests and benchmarks build a dispatcher without a channel.
-        private static RabbitMqLoggers LoggersOf(Impl.Channel? channel) => channel?.Loggers ?? RabbitMqLoggers.Null;
-
         internal ConsumerDispatcherChannelBase(Impl.Channel channel, ushort concurrency)
-            : base(LoggersOf(channel))
+            : base(channel)
         {
             _channel = channel;
 
@@ -107,6 +105,9 @@ namespace RabbitMQ.Client.ConsumerDispatching
                 _worker = Task.WhenAll(tasks);
             }
         }
+
+        // Read when logging: the channel gets its session only after it creates its dispatcher.
+        protected int LogChannelNumber => _channel?.Session.ChannelNumber ?? 0;
 
         public bool IsShutdown => IsQuiescing;
 
@@ -280,7 +281,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                     }
                     if (foundUnexpectedException)
                     {
-                        Log.ConsumerDispatcherFailed(Loggers.Consumer, aex);
+                        Log.ConsumerDispatcherFailed(Loggers, LogChannelNumber, aex);
                     }
                 }
                 catch (OperationCanceledException)
@@ -507,15 +508,16 @@ namespace RabbitMQ.Client.ConsumerDispatching
 
         private static partial class Log
         {
-            public static void ConsumerDispatcherFailed(ILogger logger, Exception exception)
+            public static void ConsumerDispatcherFailed(RabbitMqLoggers loggers, int channelNumber, Exception exception)
             {
                 ESLog.Warn("consumer dispatcher task had unexpected exceptions (async)");
-                WriteConsumerDispatcherFailed(logger, exception);
+                WriteConsumerDispatcherFailed(loggers.Consumer, channelNumber, loggers.ClientProvidedName, exception);
             }
 
             [LoggerMessage(EventId = 420, EventName = "ConsumerDispatcherFailed", Level = LogLevel.Warning,
-                Message = "Consumer dispatcher task had unexpected exceptions")]
-            private static partial void WriteConsumerDispatcherFailed(ILogger logger, Exception exception);
+                Message = "Delivering to consumers on channel {ChannelNumber} of connection {ClientProvidedName} failed unexpectedly")]
+            private static partial void WriteConsumerDispatcherFailed(ILogger logger, int channelNumber, string clientProvidedName,
+                Exception exception);
         }
     }
 }

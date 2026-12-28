@@ -63,7 +63,7 @@ namespace Test.Unit
                 Task<TcpClient> accept = listener.AcceptTcpClientAsync();
                 SocketFrameHandler frameHandler = await SocketFrameHandler.CreateAsync(endpoint,
                     ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None,
-                    NullLogger.Instance, "test");
+                    RabbitMqLoggers.Null);
                 using TcpClient peer = await accept;
                 try
                 {
@@ -120,7 +120,7 @@ namespace Test.Unit
                 Task<TcpClient> accept = listener.AcceptTcpClientAsync();
                 SocketFrameHandler frameHandler = await SocketFrameHandler.CreateAsync(endpoint,
                     ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None,
-                    NullLogger.Instance, "test");
+                    RabbitMqLoggers.Null);
                 using TcpClient peer = await accept;
                 await frameHandler.CloseAsync(CancellationToken.None);
 
@@ -147,7 +147,7 @@ namespace Test.Unit
                 Task<TcpClient> accept = listener.AcceptTcpClientAsync();
                 SocketFrameHandler handler = await SocketFrameHandler.CreateAsync(endpoint,
                     ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None,
-                    NullLogger.Instance, "test");
+                    RabbitMqLoggers.Null);
                 using TcpClient peer = await accept;
                 try
                 {
@@ -218,7 +218,7 @@ namespace Test.Unit
                 Task<TcpClient> accept = listener.AcceptTcpClientAsync();
                 SocketFrameHandler handler = await SocketFrameHandler.CreateAsync(endpoint,
                     ConnectionFactoryBase.DefaultSocketFactory, TimeSpan.FromSeconds(5), CancellationToken.None,
-                    NullLogger.Instance, "test");
+                    RabbitMqLoggers.Null);
                 using TcpClient peer = await accept;
                 int localPort = handler.LocalPort;
                 int remotePort = handler.RemotePort;

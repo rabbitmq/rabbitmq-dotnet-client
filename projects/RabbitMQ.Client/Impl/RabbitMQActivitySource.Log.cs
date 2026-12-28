@@ -57,7 +57,7 @@ namespace RabbitMQ.Client
             }
 
             [LoggerMessage(EventId = 501, EventName = "ActivityStartFailed", Level = LogLevel.Error,
-                Message = "An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span")]
+                Message = "A tracing listener threw while a RabbitMQ span was starting; continuing without a span")]
             private static partial void WriteActivityStartFailed(ILogger logger, Exception exception);
 
             public static void ActivityStopFailed(ILogger logger, Exception exception)
@@ -67,7 +67,7 @@ namespace RabbitMQ.Client
             }
 
             [LoggerMessage(EventId = 502, EventName = "ActivityStopFailed", Level = LogLevel.Error,
-                Message = "An ActivityListener callback threw while stopping a RabbitMQ span")]
+                Message = "A tracing listener threw while a RabbitMQ span was stopping")]
             private static partial void WriteActivityStopFailed(ILogger logger, Exception exception);
         }
     }

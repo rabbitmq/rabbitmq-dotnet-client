@@ -159,10 +159,6 @@ namespace RabbitMQ.Client
 
         internal readonly RabbitMqLoggers Loggers;
 
-        internal string LogClientProvidedName => ToLogName(ClientProvidedName);
-
-        internal static string ToLogName(string? clientProvidedName) => clientProvidedName ?? "(unnamed)";
-
         internal ConnectionConfig(string virtualHost, string userName, string password,
             ICredentialsProvider? credentialsProvider,
             IEnumerable<IAuthMechanismFactory> authMechanisms,

@@ -40,131 +40,153 @@ namespace RabbitMQ.Client.Impl
         // 2xx: recovery. IDs are unique across the client, see TestLogging.EventIdsAndNamesAreStable.
         internal static partial class Log
         {
-            public static void RecoveryStarted(ILogger logger, string clientProvidedName)
+            public static void RecoveryStarted(RabbitMqLoggers loggers, int attempt)
             {
                 ESLog.Info("Performing automatic recovery");
-                WriteRecoveryStarted(logger, clientProvidedName);
+                WriteRecoveryStarted(loggers.Recovery, attempt, loggers.ClientProvidedName);
             }
 
             [LoggerMessage(EventId = 200, EventName = "RecoveryStarted", Level = LogLevel.Information,
-                Message = "Performing automatic recovery of connection {ClientProvidedName}")]
-            private static partial void WriteRecoveryStarted(ILogger logger, string clientProvidedName);
+                Message = "Starting recovery attempt {Attempt} of connection {ClientProvidedName}")]
+            private static partial void WriteRecoveryStarted(ILogger logger, int attempt, string clientProvidedName);
 
-            public static void RecoverySucceeded(ILogger logger, string clientProvidedName)
+            public static void RecoverySucceeded(RabbitMqLoggers loggers, int attempt, int skippedEntityCount)
             {
                 ESLog.Info("Connection recovery completed");
-                WriteRecoverySucceeded(logger, clientProvidedName);
+                WriteRecoverySucceeded(loggers.Recovery, loggers.ClientProvidedName, attempt, skippedEntityCount);
             }
 
             [LoggerMessage(EventId = 201, EventName = "RecoverySucceeded", Level = LogLevel.Information,
-                Message = "Recovery of connection {ClientProvidedName} completed")]
-            private static partial void WriteRecoverySucceeded(ILogger logger, string clientProvidedName);
+                Message = "Recovery of connection {ClientProvidedName} completed on attempt {Attempt}; skipped topology entities: {SkippedEntityCount}")]
+            private static partial void WriteRecoverySucceeded(ILogger logger, string clientProvidedName, int attempt,
+                int skippedEntityCount);
 
-            public static void RecoveryAborted(ILogger logger, string clientProvidedName)
-            {
-                ESLog.Warn("Connection delegate was manually closed. Aborted recovery.");
-                WriteRecoveryAborted(logger, clientProvidedName);
-            }
+            // Event 203 is written once per cancelled recovery, wherever the cancellation lands.
+            public static void RecoveryAborted() => ESLog.Warn("Connection delegate was manually closed. Aborted recovery.");
 
-            [LoggerMessage(EventId = 202, EventName = "RecoveryAborted", Level = LogLevel.Warning,
-                Message = "Connection {ClientProvidedName} delegate was manually closed. Aborted recovery")]
-            private static partial void WriteRecoveryAborted(ILogger logger, string clientProvidedName);
-
-            public static void RecoveryCancelled(ILogger logger, string clientProvidedName)
-            {
+            public static void RecoveryAttemptCancelled() =>
                 ESLog.Info("Connection recovery cancelled because the connection is closing.");
-                WriteRecoveryCancelled(logger, clientProvidedName);
-            }
+
+            public static void RecoveryCancelled(RabbitMqLoggers loggers) =>
+                WriteRecoveryCancelled(loggers.Recovery, loggers.ClientProvidedName);
 
             [LoggerMessage(EventId = 203, EventName = "RecoveryCancelled", Level = LogLevel.Information,
-                Message = "Recovery of connection {ClientProvidedName} cancelled because the connection is closing")]
+                Message = "Stopped recovery of connection {ClientProvidedName} because it is closing")]
             private static partial void WriteRecoveryCancelled(ILogger logger, string clientProvidedName);
 
-            public static void ConnectionRecoveryFailed(ILogger logger, string clientProvidedName, Exception exception)
+            public static void ConnectionRecoveryFailed(RabbitMqLoggers loggers, int attempt, TimeSpan retryDelay,
+                bool isClosing, Exception exception)
             {
                 ESLog.Error("Connection recovery exception.", exception);
-                WriteConnectionRecoveryFailed(logger, clientProvidedName, exception);
+                if (false == isClosing)
+                {
+                    WriteConnectionRecoveryFailed(loggers.Recovery, attempt, loggers.ClientProvidedName,
+                        (long)retryDelay.TotalMilliseconds, exception);
+                }
             }
 
-            [LoggerMessage(EventId = 204, EventName = "ConnectionRecoveryFailed", Level = LogLevel.Error,
-                Message = "Connection {ClientProvidedName} recovery exception")]
-            private static partial void WriteConnectionRecoveryFailed(ILogger logger, string clientProvidedName, Exception exception);
+            [LoggerMessage(EventId = 204, EventName = "ConnectionRecoveryFailed", Level = LogLevel.Warning,
+                Message = "Recovery attempt {Attempt} of connection {ClientProvidedName} could not reconnect; retrying in {RetryDelayMs} ms")]
+            private static partial void WriteConnectionRecoveryFailed(ILogger logger, int attempt, string clientProvidedName,
+                long retryDelayMs, Exception exception);
 
-            public static void RecoveryAttemptFailed(ILogger logger, string clientProvidedName, Exception exception)
+            public static void RecoveryAttemptFailed(RabbitMqLoggers loggers, LogLevel level, int attempt, TimeSpan retryDelay,
+                Exception exception)
             {
                 ESLog.Error("Exception when recovering connection. Will try again after retry interval.", exception);
-                WriteRecoveryAttemptFailed(logger, clientProvidedName, exception);
+                WriteRecoveryAttemptFailed(loggers.Recovery, level, attempt, loggers.ClientProvidedName,
+                    (long)retryDelay.TotalMilliseconds, exception);
             }
 
-            [LoggerMessage(EventId = 205, EventName = "RecoveryAttemptFailed", Level = LogLevel.Error,
-                Message = "Exception when recovering connection {ClientProvidedName}. Will try again after retry interval")]
-            private static partial void WriteRecoveryAttemptFailed(ILogger logger, string clientProvidedName, Exception exception);
+            [LoggerMessage(EventId = 205, EventName = "RecoveryAttemptFailed",
+                Message = "Recovery attempt {Attempt} of connection {ClientProvidedName} reconnected but could not restore it; retrying in {RetryDelayMs} ms")]
+            private static partial void WriteRecoveryAttemptFailed(ILogger logger, LogLevel level, int attempt,
+                string clientProvidedName, long retryDelayMs, Exception exception);
 
-            public static void RecoveryCleanupFailed(ILogger logger, string clientProvidedName, Exception exception)
+            public static void RecoveryCleanupFailed(RabbitMqLoggers loggers, Exception exception)
             {
                 ESLog.Warn("Exception when aborting previous auto recovery connection.");
-                WriteRecoveryCleanupFailed(logger, clientProvidedName, exception);
+                WriteRecoveryCleanupFailed(loggers.Recovery, loggers.ClientProvidedName, exception);
             }
 
             [LoggerMessage(EventId = 206, EventName = "RecoveryCleanupFailed", Level = LogLevel.Warning,
-                Message = "Connection {ClientProvidedName} threw when aborting the previous auto recovery connection")]
+                Message = "Could not close the connection opened by a failed recovery attempt of connection {ClientProvidedName}")]
             private static partial void WriteRecoveryCleanupFailed(ILogger logger, string clientProvidedName, Exception exception);
 
-            public static void RecoveryLoopFailed(ILogger logger, string clientProvidedName, Exception exception)
+            public static void RecoveryLoopFailed(RabbitMqLoggers loggers, Exception exception)
             {
                 ESLog.Error("Main recovery loop threw unexpected exception.", exception);
-                WriteRecoveryLoopFailed(logger, clientProvidedName, exception);
+                WriteRecoveryLoopFailed(loggers.Recovery, loggers.ClientProvidedName, exception);
             }
 
             [LoggerMessage(EventId = 207, EventName = "RecoveryLoopFailed", Level = LogLevel.Error,
-                Message = "Main recovery loop of connection {ClientProvidedName} threw unexpected exception")]
+                Message = "Recovery of connection {ClientProvidedName} stopped because of an unexpected error")]
             private static partial void WriteRecoveryLoopFailed(ILogger logger, string clientProvidedName, Exception exception);
 
-            public static void RecoveryStopTimedOut(ILogger logger, string clientProvidedName)
+            public static void RecoveryStopTimedOut(RabbitMqLoggers loggers)
             {
                 ESLog.Warn("Timeout while trying to stop background AutorecoveringConnection recovery loop.");
-                WriteRecoveryStopTimedOut(logger, clientProvidedName);
+                WriteRecoveryStopTimedOut(loggers.Recovery, loggers.ClientProvidedName);
             }
 
             [LoggerMessage(EventId = 208, EventName = "RecoveryStopTimedOut", Level = LogLevel.Warning,
-                Message = "Timeout while trying to stop the background recovery loop of connection {ClientProvidedName}")]
+                Message = "Timed out waiting for recovery of connection {ClientProvidedName} to stop")]
             private static partial void WriteRecoveryStopTimedOut(ILogger logger, string clientProvidedName);
 
-            public static void TopologyRecoveryFailed(ILogger logger, string clientProvidedName, Exception exception)
-            {
+            // Events 209 to 211 name the outcome; the event source also writes this for every failed entity.
+            public static void TopologyRecoveryException(Exception exception) =>
                 ESLog.Error("Topology recovery exception", exception);
-                WriteTopologyRecoveryFailed(logger, clientProvidedName, exception);
-            }
 
-            [LoggerMessage(EventId = 209, EventName = "TopologyRecoveryFailed", Level = LogLevel.Error,
-                Message = "Topology recovery exception on connection {ClientProvidedName}")]
-            private static partial void WriteTopologyRecoveryFailed(ILogger logger, string clientProvidedName, Exception exception);
+            public static void TopologyRecoveryFailed(RabbitMqLoggers loggers, string entityKind, string entityName,
+                Exception exception) =>
+                WriteTopologyRecoveryFailed(loggers.Recovery, entityKind, entityName, loggers.ClientProvidedName, exception);
 
-            public static void TopologyRecoveryAbandoned(ILogger logger, string clientProvidedName, Exception exception)
+            [LoggerMessage(EventId = 209, EventName = "TopologyRecoveryFailed", Level = LogLevel.Warning,
+                Message = "Could not recover {EntityKind} {EntityName} of connection {ClientProvidedName}; recovery will be retried")]
+            private static partial void WriteTopologyRecoveryFailed(ILogger logger, string entityKind, string entityName,
+                string clientProvidedName, Exception exception);
+
+            public static void TopologyRecoveryAbandoned(RabbitMqLoggers loggers, string entityKind, string entityName,
+                Exception exception)
             {
                 if (RabbitMqClientEventSource.Log.IsEnabled())
                 {
                     ESLog.Info($"Recovery of a topology entity was abandoned because the connection is closing: {exception.Message}");
                 }
-                WriteTopologyRecoveryAbandoned(logger, clientProvidedName, exception);
+                TopologyRetryAbandoned(loggers, entityKind, entityName, exception);
             }
 
-            [LoggerMessage(EventId = 210, EventName = "TopologyRecoveryAbandoned", Level = LogLevel.Information,
-                Message = "Recovery of a topology entity on connection {ClientProvidedName} was abandoned because the connection is closing")]
-            private static partial void WriteTopologyRecoveryAbandoned(ILogger logger, string clientProvidedName, Exception exception);
+            public static void TopologyRetryAbandoned(RabbitMqLoggers loggers, string entityKind, string entityName,
+                Exception exception) =>
+                WriteTopologyRecoveryAbandoned(loggers.Recovery, entityKind, entityName, loggers.ClientProvidedName, exception);
 
-            public static void TopologyRecoveryNotRetried(ILogger logger, string clientProvidedName, string? exceptionType, Exception exception)
+            [LoggerMessage(EventId = 210, EventName = "TopologyRecoveryAbandoned", Level = LogLevel.Debug,
+                Message = "Stopped recovering {EntityKind} {EntityName} of connection {ClientProvidedName} because the connection is closing")]
+            private static partial void WriteTopologyRecoveryAbandoned(ILogger logger, string entityKind, string entityName,
+                string clientProvidedName, Exception exception);
+
+            public static void TopologyEntitySkipped(RabbitMqLoggers loggers, string entityKind, string entityName,
+                string? exceptionType, Exception exception)
             {
                 if (RabbitMqClientEventSource.Log.IsEnabled())
                 {
                     ESLog.Info($"Will not retry recovery because of {exceptionType}: it's not a known problem with connectivity, ignoring it");
                 }
-                WriteTopologyRecoveryNotRetried(logger, clientProvidedName, exceptionType, exception);
+                WriteTopologyEntitySkipped(loggers.Recovery, entityKind, entityName, loggers.ClientProvidedName, exception);
             }
 
-            [LoggerMessage(EventId = 211, EventName = "TopologyRecoveryNotRetried", Level = LogLevel.Information,
-                Message = "Will not retry recovery on connection {ClientProvidedName} because of {ExceptionType}: it's not a known problem with connectivity, ignoring it")]
-            private static partial void WriteTopologyRecoveryNotRetried(ILogger logger, string clientProvidedName, string? exceptionType, Exception exception);
+            [LoggerMessage(EventId = 211, EventName = "TopologyEntitySkipped", Level = LogLevel.Error,
+                Message = "Could not recover {EntityKind} {EntityName} of connection {ClientProvidedName}; skipped it, and recovery continues without it")]
+            private static partial void WriteTopologyEntitySkipped(ILogger logger, string entityKind, string entityName,
+                string clientProvidedName, Exception exception);
+
+            public static void RecoveryNotStarted(RabbitMqLoggers loggers, ushort replyCode, string replyText) =>
+                WriteRecoveryNotStarted(loggers.Recovery, loggers.ClientProvidedName, replyCode, replyText);
+
+            [LoggerMessage(EventId = 212, EventName = "RecoveryNotStarted", Level = LogLevel.Warning,
+                Message = "Automatic recovery will not start for connection {ClientProvidedName}, which was closed with {ReplyCode} {ReplyText}")]
+            private static partial void WriteRecoveryNotStarted(ILogger logger, string clientProvidedName, ushort replyCode,
+                string replyText);
         }
     }
 }

@@ -74,7 +74,7 @@ namespace Test.Unit
 
                 await using IConnection connection = await factory.CreateConnectionAsync();
                 // The follow-up to the heartbeat timeout is the general event.
-                await logs.WaitForAsync("ConnectionCloseFailed", TimeSpan.FromSeconds(30));
+                await logs.WaitForAsync("ConnectionFailed", TimeSpan.FromSeconds(30));
 
                 string[] expected =
                 {
@@ -83,16 +83,20 @@ namespace Test.Unit
                     "ConnectionUnblocked",
                     "HeartbeatMissed",
                     "HeartbeatMissed",
-                    "HeartbeatMissed",
-                    "HeartbeatTimedOut"
+                    "HeartbeatTimedOut",
+                    "ConnectionFailed"
                 };
                 Assert.Equal(expected, logs.GetSnapshot().Select(r => r.Id.Name!).Take(expected.Length));
                 FakeLogRecord blocked = logs.GetSnapshot()[1];
                 Assert.Equal(LogLevel.Warning, blocked.Level);
-                Assert.Equal("Connection (unnamed) blocked by the broker: low on memory", blocked.Message);
+                Assert.Equal("The broker blocked connection (unnamed): low on memory", blocked.Message);
                 Assert.Contains(new KeyValuePair<string, string?>("Reason", "low on memory"), blocked.StructuredState!);
-                Assert.Equal(new[] { LogLevel.Debug, LogLevel.Warning, LogLevel.Warning },
-                    logs.GetSnapshot().Where(r => r.Id.Name == "HeartbeatMissed").Select(r => r.Level).Take(3));
+                Assert.Equal(new[] { LogLevel.Debug, LogLevel.Warning },
+                    logs.GetSnapshot().Where(r => r.Id.Name == "HeartbeatMissed").Select(r => r.Level));
+                Assert.Equal(new[] { 1, 2 }, logs.GetSnapshot().Where(r => r.Id.Name == "HeartbeatMissed")
+                    .Select(r => int.Parse((string)r.Field("MissedHeartbeats"))));
+                Assert.Equal(LogLevel.Debug, logs.GetSnapshot().Single(r => r.Id.Name == "ConnectionFailed").Level);
+                Assert.NotEqual("0", logs.GetSnapshot()[0].Field("LocalPort"));
                 Assert.DoesNotContain(logs.GetSnapshot(), r => r.Message.Contains("secret-password"));
                 Assert.Equal(0, logs.CountOf("SocketClosedUnexpectedly"));
                 Assert.All(logs.GetSnapshot(), r => r.AssertCategoryMatchesId());
@@ -145,9 +149,50 @@ namespace Test.Unit
             await peer;
         }
 
+        [Fact]
+        public async Task ARefusedRecoveryIsLogged_GH357()
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            using var peerCts = new CancellationTokenSource();
+            Task peer = RunPeerAsync(listener, PeerAfterOpen.RefuseAccess, peerCts.Token);
+            try
+            {
+                var logs = new FakeLogCollector();
+                using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
+                var factory = new ConnectionFactory
+                {
+                    LoggerFactory = loggerFactory,
+                    HostName = IPAddress.Loopback.ToString(),
+                    Port = ((IPEndPoint)listener.LocalEndpoint).Port
+                };
+
+                await using IConnection connection = await factory.CreateConnectionAsync();
+                await logs.WaitForAsync("RecoveryNotStarted", TimeSpan.FromSeconds(30));
+
+                FakeLogRecord refused = logs.GetSnapshot().Single(r => r.Id.Name == "RecoveryNotStarted");
+                Assert.Equal(LogLevel.Warning, refused.Level);
+                Assert.Equal("403", refused.Field("ReplyCode"));
+                Assert.Equal("ACCESS_REFUSED", refused.Field("ReplyText"));
+                refused.AssertCategoryMatchesId();
+                FakeLogRecord closed = logs.GetSnapshot().Single(r => r.Id.Name == "ConnectionClosedByBroker");
+                Assert.Equal("10", closed.Field("ClassId"));
+                Assert.Equal("40", closed.Field("MethodId"));
+                Assert.Equal(0, logs.CountOf("RecoveryStarted"));
+            }
+            finally
+            {
+                peerCts.Cancel();
+                listener.Stop();
+            }
+
+            await peer;
+        }
+
         private enum PeerAfterOpen
         {
             Silent,
+            RefuseAccess,
             Close,
             SendMalformedFrame
         }
@@ -189,6 +234,17 @@ namespace Test.Unit
                             await WriteMethodAsync(stream, ConnectionMethodConstants.OpenOk, new byte[1]);
                             // Let the client finish opening.
                             await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+                            if (afterOpen == PeerAfterOpen.RefuseAccess)
+                            {
+                                using var close = new MemoryStream();
+                                close.Write(new byte[] { 0x01, 0x93, 14 }, 0, 3); // 403, then a short string
+                                byte[] text = Encoding.ASCII.GetBytes("ACCESS_REFUSED");
+                                close.Write(text, 0, text.Length);
+                                close.Write(new byte[] { 0, 10, 0, 40 }, 0, 4); // connection.open
+                                await WriteMethodAsync(stream, ConnectionMethodConstants.Close, close.ToArray());
+                                break;
+                            }
+
                             if (afterOpen == PeerAfterOpen.Close)
                             {
                                 return;

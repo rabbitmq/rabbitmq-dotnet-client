@@ -103,7 +103,7 @@ namespace Test.SequentialIntegration
                 {
                     (113, "rabbitmq.client.connection.exception", LogLevel.Warning, 1),
                     (114, "ConnectionAttemptFailed", LogLevel.Debug, 2),
-                    (204, "ConnectionRecoveryFailed", LogLevel.Error, 1),
+                    (204, "ConnectionRecoveryFailed", LogLevel.Warning, 1),
                     (320, "messaging.send.exception", LogLevel.Debug, 1),
                     (320, "messaging.send.exception", LogLevel.Warning, 1),
                     (430, "messaging.process.exception", LogLevel.Error, 1)
@@ -158,12 +158,14 @@ namespace Test.SequentialIntegration
 
             FakeLogRecord closed = Assert.Single(logs.GetSnapshot(), r => r.Id.Name == "ChannelClosedByBroker");
             Assert.Equal(LogLevel.Warning, closed.Level);
-            Assert.StartsWith("Channel 1 of connection orders closed by the broker: 404 NOT_FOUND", closed.Message);
+            Assert.StartsWith("The broker closed channel 1 of connection orders: 404 NOT_FOUND", closed.Message);
+            Assert.Equal("60", closed.Field("ClassId"));
+            Assert.Equal("40", closed.Field("MethodId"));
             FakeLogRecord[] publishes = logs.GetSnapshot().Where(r => r.Id.Name == "messaging.send.exception").ToArray();
             Assert.Equal(3, publishes.Length);
             Assert.All(publishes, r => Assert.Equal(LogLevel.Debug, r.Level));
             Assert.All(publishes, r => Assert.Equal(
-                "Publishing to exchange 'no-such-exchange' with routing key 'key' failed", r.Message));
+                "Publishing to exchange 'no-such-exchange' with routing key 'key' on channel 1 of connection orders failed", r.Message));
         }
 
         [Fact]
