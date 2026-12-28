@@ -29,6 +29,8 @@
 //  Copyright (c) 2007-2026 Broadcom. All Rights Reserved.
 //---------------------------------------------------------------------------
 
+using System.Diagnostics;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -37,17 +39,30 @@ namespace RabbitMQ.Client.Logging
     // One category per area, matching the event ID ranges listed in docs/logging.md.
     internal sealed class RabbitMqLoggers
     {
-        public static readonly RabbitMqLoggers Null = new RabbitMqLoggers(NullLoggerFactory.Instance, null);
+        private static int s_connectionCount;
+
+        public static readonly RabbitMqLoggers Null = new RabbitMqLoggers(NullLoggerFactory.Instance, null, 0);
+
+        private long _establishedTimestamp;
+        private int _closedByApplication;
 
         public RabbitMqLoggers(ILoggerFactory factory, string? clientProvidedName)
+            : this(factory, clientProvidedName, Interlocked.Increment(ref s_connectionCount))
         {
-            ClientProvidedName = clientProvidedName ?? "(unnamed)";
+        }
+
+        private RabbitMqLoggers(ILoggerFactory factory, string? clientProvidedName, int connectionNumber)
+        {
+            ConnectionNumber = connectionNumber;
+            ClientProvidedName = clientProvidedName ?? "unnamed";
             Connection = factory.CreateLogger("RabbitMQ.Client.Connection");
             Recovery = factory.CreateLogger("RabbitMQ.Client.Recovery");
             Channel = factory.CreateLogger("RabbitMQ.Client.Channel");
             Consumer = factory.CreateLogger("RabbitMQ.Client.Consumer");
             Tracing = factory.CreateLogger("RabbitMQ.Client.Tracing");
         }
+
+        public int ConnectionNumber { get; }
 
         public string ClientProvidedName { get; }
 
@@ -60,5 +75,22 @@ namespace RabbitMQ.Client.Logging
         public ILogger Consumer { get; }
 
         public ILogger Tracing { get; }
+
+        public void MarkEstablished() =>
+            Interlocked.CompareExchange(ref _establishedTimestamp, Stopwatch.GetTimestamp(), 0);
+
+        // True once, and only for a connection that was established.
+        public bool TryMarkClosedByApplication(out long durationMs)
+        {
+            durationMs = 0;
+            long established = Interlocked.Read(ref _establishedTimestamp);
+            if (established == 0 || Interlocked.Exchange(ref _closedByApplication, 1) != 0)
+            {
+                return false;
+            }
+
+            durationMs = (Stopwatch.GetTimestamp() - established) * 1000 / Stopwatch.Frequency;
+            return true;
+        }
     }
 }

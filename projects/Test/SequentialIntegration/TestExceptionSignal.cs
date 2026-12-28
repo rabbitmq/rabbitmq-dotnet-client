@@ -158,14 +158,16 @@ namespace Test.SequentialIntegration
 
             FakeLogRecord closed = Assert.Single(logs.GetSnapshot(), r => r.Id.Name == "ChannelClosedByBroker");
             Assert.Equal(LogLevel.Warning, closed.Level);
-            Assert.StartsWith("The broker closed channel 1 of connection orders: 404 NOT_FOUND", closed.Message);
+            Assert.StartsWith($"The broker closed channel #1 of connection #{closed.Field("ConnectionNumber")} (orders): 404 NOT_FOUND",
+                closed.Message);
             Assert.Equal("60", closed.Field("ClassId"));
             Assert.Equal("40", closed.Field("MethodId"));
             FakeLogRecord[] publishes = logs.GetSnapshot().Where(r => r.Id.Name == "messaging.send.exception").ToArray();
             Assert.Equal(3, publishes.Length);
             Assert.All(publishes, r => Assert.Equal(LogLevel.Debug, r.Level));
             Assert.All(publishes, r => Assert.Equal(
-                "Publishing to exchange 'no-such-exchange' with routing key 'key' on channel 1 of connection orders failed", r.Message));
+                $"Publishing to exchange 'no-such-exchange' with routing key 'key' on channel #1 of connection #{closed.Field("ConnectionNumber")} (orders) failed",
+                r.Message));
         }
 
         [Fact]

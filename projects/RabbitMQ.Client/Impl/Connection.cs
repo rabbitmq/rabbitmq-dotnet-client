@@ -362,6 +362,11 @@ namespace RabbitMQ.Client.Impl
         public Task CloseAsync(ushort reasonCode, string reasonText, TimeSpan timeout, bool abort,
             CancellationToken cancellationToken = default)
         {
+            if (IsOpen)
+            {
+                Log.ClosedByApplication(_config.Loggers);
+            }
+
             var reason = new ShutdownEventArgs(ShutdownInitiator.Application, reasonCode, reasonText, cancellationToken: cancellationToken);
             return CloseAsync(reason, abort, timeout);
         }

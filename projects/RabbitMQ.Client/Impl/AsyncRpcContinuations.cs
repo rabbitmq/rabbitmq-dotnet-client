@@ -92,6 +92,13 @@ namespace RabbitMQ.Client.Impl
 
         public bool ResponseReceived => _responseReceived;
 
+        public TimeSpan ContinuationTimeout => _continuationTimeout;
+
+        // The timeout fired, the caller did not cancel, and no reply or shutdown completed the operation.
+        public bool TimedOut => _continuationTimeoutCancellationToken.IsCancellationRequested
+            && false == _rpcCancellationToken.IsCancellationRequested
+            && _tcs.Task.Status is not (TaskStatus.RanToCompletion or TaskStatus.Faulted);
+
         public CancellationToken CancellationToken
         {
             get

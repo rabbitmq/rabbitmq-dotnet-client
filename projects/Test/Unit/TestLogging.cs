@@ -37,6 +37,7 @@ using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -89,6 +90,7 @@ namespace Test.Unit
                 (112, "ProtocolError", LogLevel.Error),
                 (113, "rabbitmq.client.connection.exception", LogLevel.Warning),
                 (114, "ConnectionAttemptFailed", LogLevel.Debug),
+                (115, "ConnectionClosed", LogLevel.Information),
                 (120, "SocketWriteLoopFailed", LogLevel.Error),
                 (130, "BodyOwnerDisposeFailed", LogLevel.Error),
                 (200, "RecoveryStarted", LogLevel.Information),
@@ -107,13 +109,12 @@ namespace Test.Unit
                 (301, "ChannelDeregistrationFailed", LogLevel.Warning),
                 (302, "ChannelClosedByBroker", LogLevel.Warning),
                 (320, "messaging.send.exception", LogLevel.None),
+                (330, "OperationTimedOut", LogLevel.None),
                 (400, "ConsumerCallbackUnhandled", LogLevel.Debug),
-                (401, "ChannelShutdownUnhandled", LogLevel.Debug),
                 (402, "DeliveryUnhandled", LogLevel.Warning),
                 (403, "ConsumerCancelledByBroker", LogLevel.Warning),
                 (404, "CancelOkFailed", LogLevel.Error),
                 (410, "ConsumerWorkDiscarded", LogLevel.Warning),
-                (420, "ConsumerDispatcherFailed", LogLevel.Warning),
                 (430, "messaging.process.exception", LogLevel.Error),
                 (500, "TracingContextExtractorFailed", LogLevel.Error),
                 (501, "ActivityStartFailed", LogLevel.Error),
@@ -127,6 +128,40 @@ namespace Test.Unit
 
             Assert.Equal(expected, actual.Select(a => (a.EventId, a.EventName!, a.Level)));
             Assert.Equal(expected.Length, actual.Select(a => a.EventName).Distinct().Count());
+        }
+
+        // The notation described in docs/logging.md.
+        [Fact]
+        public void MessagesNameConnectionsChannelsAndNamesAlike_GH357()
+        {
+            string[] quoted = { "ConsumerTag", "EntityName", "Exchange", "RoutingKey" };
+            Assert.All(s_logMethods, method =>
+            {
+                string message = method.GetCustomAttribute<LoggerMessageAttribute>()!.Message;
+
+                bool hasChannelAndConnection = message.Contains("{ChannelNumber}") && message.Contains("{ConnectionNumber}");
+                string rest = Regex.Replace(message,
+                    hasChannelAndConnection ? @"[Cc]hannel #\{ChannelNumber\} of (?=connection #)" : @"[Cc]hannel #\{ChannelNumber\}",
+                    string.Empty);
+                rest = Regex.Replace(rest, @"[Cc]onnection #\{ConnectionNumber\} \(\{ClientProvidedName\}\)", string.Empty);
+                Assert.DoesNotContain("{ChannelNumber}", rest);
+                Assert.DoesNotContain("{ConnectionNumber}", rest);
+                Assert.DoesNotContain("{ClientProvidedName}", rest);
+                Assert.DoesNotContain("#", rest);
+
+                Assert.All(Regex.Matches(message, @"('?)\{(\w+)\}('?)").Cast<Match>(), placeholder =>
+                {
+                    string expected = quoted.Contains(placeholder.Groups[2].Value) ? "'" : string.Empty;
+                    Assert.Equal(expected, placeholder.Groups[1].Value);
+                    Assert.Equal(expected, placeholder.Groups[3].Value);
+                });
+
+                Assert.Equal(method.GetParameters().Any(p => p.Name == "clientProvidedName"),
+                    method.GetParameters().Any(p => p.Name == "connectionNumber"));
+            });
+
+            Assert.All(s_logMethods.SelectMany(m => m.GetParameters()).GroupBy(p => p.Name), field =>
+                Assert.Single(field.Select(p => Nullable.GetUnderlyingType(p.ParameterType) ?? p.ParameterType).Distinct()));
         }
 
         [Fact]

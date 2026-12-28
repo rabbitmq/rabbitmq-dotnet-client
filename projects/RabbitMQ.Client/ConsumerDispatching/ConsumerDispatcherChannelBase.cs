@@ -281,7 +281,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                     }
                     if (foundUnexpectedException)
                     {
-                        Log.ConsumerDispatcherFailed(Loggers, LogChannelNumber, aex);
+                        Log.ConsumerDispatcherFailed();
                     }
                 }
                 catch (OperationCanceledException)
@@ -508,16 +508,8 @@ namespace RabbitMQ.Client.ConsumerDispatching
 
         private static partial class Log
         {
-            public static void ConsumerDispatcherFailed(RabbitMqLoggers loggers, int channelNumber, Exception exception)
-            {
+            public static void ConsumerDispatcherFailed() =>
                 ESLog.Warn("consumer dispatcher task had unexpected exceptions (async)");
-                WriteConsumerDispatcherFailed(loggers.Consumer, channelNumber, loggers.ClientProvidedName, exception);
-            }
-
-            [LoggerMessage(EventId = 420, EventName = "ConsumerDispatcherFailed", Level = LogLevel.Warning,
-                Message = "Delivering to consumers on channel {ChannelNumber} of connection {ClientProvidedName} failed unexpectedly")]
-            private static partial void WriteConsumerDispatcherFailed(ILogger logger, int channelNumber, string clientProvidedName,
-                Exception exception);
         }
     }
 }

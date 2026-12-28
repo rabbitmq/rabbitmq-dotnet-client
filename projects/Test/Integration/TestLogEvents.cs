@@ -43,6 +43,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Impl;
 using RabbitMQ.Client.Logging;
 using Xunit;
@@ -90,7 +91,7 @@ namespace Test.Integration
         }
 
         [Fact]
-        public async Task TheApplicationsOwnCancelAndCloseAreNotLogged_GH357()
+        public async Task TheApplicationsOwnCancelAndChannelCloseAreNotLogged_GH357()
         {
             IConnection connection = await CreateFactory().CreateConnectionAsync(_name);
             await using (connection)
@@ -103,7 +104,7 @@ namespace Test.Integration
                 await connection.CloseAsync();
             }
 
-            Assert.Equal("ConnectionEstablished", Assert.Single(_logs.GetSnapshot()).Id.Name);
+            Assert.Equal(new[] { "ConnectionEstablished", "ConnectionClosed" }, _logs.GetSnapshot().Select(r => r.Id.Name));
         }
 
         [Fact]
@@ -232,6 +233,8 @@ namespace Test.Integration
                 Assert.Equal((retried.Length + 1).ToString(),
                     Single("RecoverySucceeded", LogLevel.Information).Field("Attempt"));
                 Assert.Equal(0, _logs.CountOf("TopologyEntitySkipped"));
+                // A failed attempt drops its connection without that being a close by the application.
+                Assert.Equal(0, _logs.CountOf("ConnectionClosed"));
                 Assert.True(_clientEvents.Count("Exception when recovering connection.") >= 1);
             }
             finally
@@ -279,6 +282,7 @@ namespace Test.Integration
             Assert.Equal(1, _logs.CountOf("RecoveryStarted"));
             Assert.Equal(1, _logs.CountOf("ConnectionRecoveryFailed"));
             Assert.Equal(0, _logs.CountOf("RecoveryNotStarted"));
+            Single("ConnectionClosed", LogLevel.Information);
         }
 
         [Fact]
@@ -335,9 +339,86 @@ namespace Test.Integration
 
             Single("TopologyRecoveryAbandoned", LogLevel.Debug);
             Single("RecoveryCancelled", LogLevel.Information);
+            Single("ConnectionClosed", LogLevel.Information);
             Assert.Equal(0, _logs.CountOf("TopologyRecoveryFailed"));
             Assert.Equal(0, _logs.CountOf("TopologyEntitySkipped"));
             Assert.Equal(0, _logs.CountOf("RecoveryAttemptFailed"));
+        }
+
+        [Fact]
+        public async Task ConnectionNumbersTellConnectionsWithOneNameApart_GH357()
+        {
+            await using IConnection first = await CreateFactory().CreateConnectionAsync(_name);
+            await using IConnection second = await CreateFactory().CreateConnectionAsync(_name);
+            ConnectionFactory failing = CreateFactory();
+            // Nothing listens on port 1.
+            failing.Port = 1;
+            await Assert.ThrowsAsync<BrokerUnreachableException>(() => failing.CreateConnectionAsync(_name));
+
+            object[] established = Records("ConnectionEstablished").Select(r => r.Field("ConnectionNumber")).ToArray();
+            object failed = Single("rabbitmq.client.connection.exception", LogLevel.Warning).Field("ConnectionNumber");
+            Assert.Equal(3, established.Append(failed).Distinct().Count());
+            Assert.Equal(failed, Single("ConnectionAttemptFailed", LogLevel.Debug).Field("ConnectionNumber"));
+            Assert.Equal(0, _logs.CountOf("ConnectionClosed"));
+        }
+
+        [Theory]
+        [InlineData(true, "Close")]
+        [InlineData(true, "Abort")]
+        [InlineData(true, "Dispose")]
+        [InlineData(false, "Close")]
+        [InlineData(false, "Abort")]
+        [InlineData(false, "Dispose")]
+        public async Task ACloseByTheApplicationIsOneRecord_GH357(bool automaticRecovery, string how)
+        {
+            ConnectionFactory factory = CreateFactory();
+            factory.AutomaticRecoveryEnabled = automaticRecovery;
+            IConnection connection = await factory.CreateConnectionAsync(_name);
+            await using (connection)
+            {
+                if (how == "Close")
+                {
+                    await connection.CloseAsync();
+                }
+                else if (how == "Abort")
+                {
+                    await connection.AbortAsync();
+                }
+            }
+
+            FakeLogRecord closed = Single("ConnectionClosed", LogLevel.Information);
+            Assert.Equal(Records("ConnectionEstablished")[0].Field("ConnectionNumber"), closed.Field("ConnectionNumber"));
+            Assert.InRange(long.Parse((string)closed.Field("DurationMs")), 0, (long)s_timeout.TotalMilliseconds);
+        }
+
+        [Fact]
+        public async Task ACloseByTheBrokerIsNotACloseByTheApplication_GH357()
+        {
+            ConnectionFactory factory = CreateFactory();
+            factory.AutomaticRecoveryEnabled = false;
+            await using (IConnection connection = await factory.CreateConnectionAsync(_name))
+            {
+                await _util.CloseConnectionAsync(_name);
+                await _logs.WaitForAsync("ConnectionClosedByBroker", s_timeout);
+            }
+
+            Assert.Equal(0, _logs.CountOf("ConnectionClosed"));
+        }
+
+        [Fact]
+        public async Task RecoveryKeepsTheConnectionNumber_GH357()
+        {
+            IConnection connection = await CreateFactory().CreateConnectionAsync(_name);
+            await using (connection)
+            {
+                await RecoverAsync(connection);
+                Assert.Equal(0, _logs.CountOf("ConnectionClosed"));
+            }
+
+            object number = Single("ConnectionEstablished", LogLevel.Information).Field("ConnectionNumber");
+            Assert.Equal(number, Single("ConnectionReestablished", LogLevel.Information).Field("ConnectionNumber"));
+            Assert.Equal(number, Single("RecoverySucceeded", LogLevel.Information).Field("ConnectionNumber"));
+            Assert.Equal(number, Single("ConnectionClosed", LogLevel.Information).Field("ConnectionNumber"));
         }
 
         private ConnectionFactory CreateFactory() => new ConnectionFactory

@@ -256,6 +256,8 @@ namespace RabbitMQ.Client.Impl
                 }
             }
 
+            LogClosedByApplication();
+
             try
             {
                 await StopRecoveryLoopAsync(cancellationToken)
@@ -318,6 +320,8 @@ namespace RabbitMQ.Client.Impl
             {
                 return;
             }
+
+            LogClosedByApplication();
 
             try
             {

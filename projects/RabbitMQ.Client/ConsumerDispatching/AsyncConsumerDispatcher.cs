@@ -150,25 +150,27 @@ namespace RabbitMQ.Client.ConsumerDispatching
             }
 
             public static void ConsumerWorkDiscardedSummary(RabbitMqLoggers loggers, int channelNumber, int discardedCount) =>
-                WriteConsumerWorkDiscarded(loggers.Consumer, discardedCount, channelNumber, loggers.ClientProvidedName);
+                WriteConsumerWorkDiscarded(loggers.Consumer, discardedCount, channelNumber,
+                loggers.ConnectionNumber, loggers.ClientProvidedName);
 
             [LoggerMessage(EventId = 410, EventName = "ConsumerWorkDiscarded", Level = LogLevel.Warning,
-                Message = "Discarded {DiscardedCount} pending consumer callbacks on channel {ChannelNumber} of connection {ClientProvidedName} while shutting down")]
+                Message = "Discarded {DiscardedCount} pending consumer callbacks on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}) while shutting down")]
             private static partial void WriteConsumerWorkDiscarded(ILogger logger, int discardedCount, int channelNumber,
-                string clientProvidedName);
+                int connectionNumber, string clientProvidedName);
 
             public static bool ProcessFailed(RabbitMqLoggers loggers, int channelNumber, string consumerTag, ulong deliveryTag,
                 Exception exception)
             {
-                WriteProcessFailed(loggers.Consumer, consumerTag, channelNumber, loggers.ClientProvidedName, deliveryTag,
+                WriteProcessFailed(loggers.Consumer, consumerTag, channelNumber, loggers.ConnectionNumber,
+                    loggers.ClientProvidedName, deliveryTag,
                     exception);
                 return loggers.Consumer.IsEnabled(LogLevel.Error);
             }
 
             [LoggerMessage(EventId = 430, EventName = "messaging.process.exception", Level = LogLevel.Error,
-                Message = "The delivery callback of consumer {ConsumerTag} on channel {ChannelNumber} of connection {ClientProvidedName} threw while handling delivery {DeliveryTag}")]
+                Message = "The delivery callback of consumer '{ConsumerTag}' on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}) threw while handling delivery {DeliveryTag}")]
             private static partial void WriteProcessFailed(ILogger logger, string consumerTag, int channelNumber,
-                string clientProvidedName, ulong deliveryTag, Exception exception);
+                int connectionNumber, string clientProvidedName, ulong deliveryTag, Exception exception);
         }
     }
 }

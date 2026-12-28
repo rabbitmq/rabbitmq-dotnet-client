@@ -53,6 +53,15 @@ namespace RabbitMQ.Client.Impl
         // Of the current recovery attempt, which recovers its entities one at a time.
         private int _skippedEntityCount;
 
+        // While recovering the connection is not open, but the application can still close it.
+        private void LogClosedByApplication()
+        {
+            if (IsOpen || Volatile.Read(ref _recoveryTask) is not null)
+            {
+                Connection.Log.ClosedByApplication(_config.Loggers);
+            }
+        }
+
         private Task HandleConnectionShutdownAsync(object? _, ShutdownEventArgs args)
         {
             if (ShouldTriggerConnectionRecovery(args))
@@ -449,10 +458,11 @@ namespace RabbitMQ.Client.Impl
                      */
                     if (_innerConnection?.IsOpen == true)
                     {
-                        await _innerConnection.AbortAsync(
-                                (ushort)(closing ? Constants.ReplySuccess : Constants.InternalError),
-                                closing ? "ClosedDuringRecovery" : "FailedAutoRecovery",
-                                InternalConstants.MaxConnectionAbortTimeout)
+                        // Not AbortAsync, which would log this as a close by the application.
+                        var reason = new ShutdownEventArgs(ShutdownInitiator.Application,
+                            (ushort)(closing ? Constants.ReplySuccess : Constants.InternalError),
+                            closing ? "ClosedDuringRecovery" : "FailedAutoRecovery");
+                        await _innerConnection.CloseAsync(reason, true, InternalConstants.MaxConnectionAbortTimeout)
                             .ConfigureAwait(false);
                     }
                 }
@@ -545,6 +555,7 @@ namespace RabbitMQ.Client.Impl
                 try
                 {
                     IChannel channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                    ((Channel)channel).IsRecoveringTopology = true;
                     await using (channel.ConfigureAwait(false))
                     {
                         await recordedExchange.RecoverAsync(channel, cancellationToken)
@@ -604,6 +615,7 @@ namespace RabbitMQ.Client.Impl
                 {
                     string newName = string.Empty;
                     IChannel channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                    ((Channel)channel).IsRecoveringTopology = true;
                     await using (channel.ConfigureAwait(false))
                     {
                         newName = await recordedQueue.RecoverAsync(channel, cancellationToken)
@@ -730,6 +742,7 @@ namespace RabbitMQ.Client.Impl
                 try
                 {
                     IChannel channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                    ((Channel)channel).IsRecoveringTopology = true;
                     await using (channel.ConfigureAwait(false))
                     {
                         await binding.RecoverAsync(channel, cancellationToken)
@@ -836,8 +849,16 @@ namespace RabbitMQ.Client.Impl
                 string? newTag = null;
                 try
                 {
-                    newTag = await consumer.RecoverAsync(channelToUse, cancellationToken)
-                        .ConfigureAwait(false);
+                    channelToUse.IsRecoveringTopology = true;
+                    try
+                    {
+                        newTag = await consumer.RecoverAsync(channelToUse, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        channelToUse.IsRecoveringTopology = false;
+                    }
                     RecordedConsumer consumerWithNewConsumerTag = RecordedConsumer.WithNewConsumerTag(newTag, consumer);
                     UpdateConsumer(oldTag, newTag, consumerWithNewConsumerTag);
 

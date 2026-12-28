@@ -479,12 +479,14 @@ namespace RabbitMQ.Client.Impl
             public static void SocketWriteLoopFailed(RabbitMqLoggers loggers, Exception exception)
             {
                 ESLog.Error("Background socket write loop has crashed", exception);
-                WriteSocketWriteLoopFailed(loggers.Connection, loggers.ClientProvidedName, exception);
+                WriteSocketWriteLoopFailed(loggers.Connection, loggers.ConnectionNumber, loggers.ClientProvidedName,
+                    exception);
             }
 
             [LoggerMessage(EventId = 120, EventName = "SocketWriteLoopFailed", Level = LogLevel.Error,
-                Message = "Writing to the socket of connection {ClientProvidedName} failed")]
-            private static partial void WriteSocketWriteLoopFailed(ILogger logger, string clientProvidedName, Exception exception);
+                Message = "Writing to the socket of connection #{ConnectionNumber} ({ClientProvidedName}) failed")]
+            private static partial void WriteSocketWriteLoopFailed(ILogger logger, int connectionNumber,
+            string clientProvidedName, Exception exception);
         }
     }
 }

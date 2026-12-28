@@ -722,12 +722,14 @@ namespace RabbitMQ.Client.Impl
                 {
                     ESLog.Warn($"Caught an exception while disposing the {channelKind} channel: {exception}");
                 }
-                WriteChannelDisposeFailed(loggers.Channel, channelNumber, loggers.ClientProvidedName, exception);
+                WriteChannelDisposeFailed(loggers.Channel, channelNumber, loggers.ConnectionNumber,
+                    loggers.ClientProvidedName, exception);
             }
 
             [LoggerMessage(EventId = 300, EventName = "ChannelDisposeFailed", Level = LogLevel.Warning,
-                Message = "Could not close channel {ChannelNumber} of connection {ClientProvidedName} cleanly")]
-            private static partial void WriteChannelDisposeFailed(ILogger logger, int channelNumber, string clientProvidedName,
+                Message = "Could not close channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}) cleanly")]
+            private static partial void WriteChannelDisposeFailed(ILogger logger, int channelNumber,
+            int connectionNumber, string clientProvidedName,
                 Exception exception);
 
             public static void ChannelDeregistrationFailed(RabbitMqLoggers loggers, int channelNumber, Exception exception)
@@ -736,13 +738,14 @@ namespace RabbitMQ.Client.Impl
                 {
                     ESLog.Warn($"Caught an exception while deregistering a disposed channel: {exception}");
                 }
-                WriteChannelDeregistrationFailed(loggers.Channel, channelNumber, loggers.ClientProvidedName, exception);
+                WriteChannelDeregistrationFailed(loggers.Channel, channelNumber, loggers.ConnectionNumber,
+                    loggers.ClientProvidedName, exception);
             }
 
             [LoggerMessage(EventId = 301, EventName = "ChannelDeregistrationFailed", Level = LogLevel.Warning,
-                Message = "Could not remove disposed channel {ChannelNumber} of connection {ClientProvidedName} from automatic recovery")]
+                Message = "Could not remove disposed channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}) from automatic recovery")]
             private static partial void WriteChannelDeregistrationFailed(ILogger logger, int channelNumber,
-                string clientProvidedName, Exception exception);
+                int connectionNumber, string clientProvidedName, Exception exception);
         }
     }
 }

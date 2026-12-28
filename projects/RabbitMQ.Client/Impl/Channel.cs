@@ -201,6 +201,9 @@ namespace RabbitMQ.Client.Impl
         [MemberNotNullWhen(false, nameof(CloseReason))]
         public bool IsOpen => CloseReason is null;
 
+        // Set while recovery uses the channel for topology, whose failures events 209 to 211 report.
+        internal bool IsRecoveringTopology { get; set; }
+
         public string? CurrentQueue { get; private set; }
 
         public ISession Session { get; private set; }
@@ -1928,12 +1931,14 @@ namespace RabbitMQ.Client.Impl
             return channel.OpenAsync(createChannelOptions, cancellationToken);
         }
 
-        private void MaybeDisposeContinuation(bool enqueued, IRpcContinuation continuation)
+        private void MaybeDisposeContinuation<T>(bool enqueued, AsyncRpcContinuation<T> continuation)
         {
             try
             {
                 if (enqueued)
                 {
+                    LogIfTimedOut(continuation);
+
                     if (_continuationQueue.TryPeek(out IRpcContinuation? enqueuedContinuation))
                     {
                         if (object.ReferenceEquals(continuation, enqueuedContinuation))
@@ -1953,6 +1958,41 @@ namespace RabbitMQ.Client.Impl
                 // TODO low-level debug logging
             }
         }
+
+        private void LogIfTimedOut<T>(AsyncRpcContinuation<T> continuation)
+        {
+            if (continuation.TimedOut && OperationName(continuation.HandledProtocolCommandIds[0]) is string operation)
+            {
+                Log.OperationTimedOut(Loggers, IsRecoveringTopology ? LogLevel.Debug : LogLevel.Warning, operation,
+                    (long)continuation.ContinuationTimeout.TotalMilliseconds, Session.ChannelNumber);
+            }
+        }
+
+        // No handshake replies: a handshake timeout is a failed connect, reported by events 113 and 114.
+        private static string? OperationName(ProtocolCommandId reply) => reply switch
+        {
+            ProtocolCommandId.BasicCancelOk => "basic.cancel",
+            ProtocolCommandId.BasicConsumeOk => "basic.consume",
+            ProtocolCommandId.BasicGetOk => "basic.get",
+            ProtocolCommandId.BasicQosOk => "basic.qos",
+            ProtocolCommandId.ChannelCloseOk => "channel.close",
+            ProtocolCommandId.ChannelOpenOk => "channel.open",
+            ProtocolCommandId.ConfirmSelectOk => "confirm.select",
+            ProtocolCommandId.ConnectionUpdateSecretOk => "connection.update-secret",
+            ProtocolCommandId.ExchangeBindOk => "exchange.bind",
+            ProtocolCommandId.ExchangeDeclareOk => "exchange.declare",
+            ProtocolCommandId.ExchangeDeleteOk => "exchange.delete",
+            ProtocolCommandId.ExchangeUnbindOk => "exchange.unbind",
+            ProtocolCommandId.QueueBindOk => "queue.bind",
+            ProtocolCommandId.QueueDeclareOk => "queue.declare",
+            ProtocolCommandId.QueueDeleteOk => "queue.delete",
+            ProtocolCommandId.QueuePurgeOk => "queue.purge",
+            ProtocolCommandId.QueueUnbindOk => "queue.unbind",
+            ProtocolCommandId.TxCommitOk => "tx.commit",
+            ProtocolCommandId.TxRollbackOk => "tx.rollback",
+            ProtocolCommandId.TxSelectOk => "tx.select",
+            _ => null
+        };
 
         /// <summary>
         /// Returning <c>true</c> from this method means that the command was server-originated,
@@ -2058,32 +2098,46 @@ namespace RabbitMQ.Client.Impl
         private static partial class Log
         {
             public static void ConsumerCancelledByBroker(RabbitMqLoggers loggers, int channelNumber, string consumerTag) =>
-                WriteConsumerCancelledByBroker(loggers.Consumer, consumerTag, channelNumber, loggers.ClientProvidedName);
+                WriteConsumerCancelledByBroker(loggers.Consumer, consumerTag, channelNumber,
+                loggers.ConnectionNumber, loggers.ClientProvidedName);
 
             [LoggerMessage(EventId = 403, EventName = "ConsumerCancelledByBroker", Level = LogLevel.Warning,
-                Message = "The broker cancelled consumer {ConsumerTag} on channel {ChannelNumber} of connection {ClientProvidedName}")]
+                Message = "The broker cancelled consumer '{ConsumerTag}' on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName})")]
             private static partial void WriteConsumerCancelledByBroker(ILogger logger, string consumerTag, int channelNumber,
-                string clientProvidedName);
+                int connectionNumber, string clientProvidedName);
 
             public static void CancelOkFailed(RabbitMqLoggers loggers, int channelNumber, string consumerTag, Exception exception)
             {
                 ESLog.Error("Sending basic.cancel-ok failed unexpectedly.", exception);
-                WriteCancelOkFailed(loggers.Consumer, consumerTag, channelNumber, loggers.ClientProvidedName, exception);
+                WriteCancelOkFailed(loggers.Consumer, consumerTag, channelNumber, loggers.ConnectionNumber,
+                    loggers.ClientProvidedName, exception);
             }
 
             [LoggerMessage(EventId = 404, EventName = "CancelOkFailed", Level = LogLevel.Error,
-                Message = "Could not acknowledge the broker's cancellation of consumer {ConsumerTag} on channel {ChannelNumber} of connection {ClientProvidedName}")]
+                Message = "Could not acknowledge the broker's cancellation of consumer '{ConsumerTag}' on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName})")]
             private static partial void WriteCancelOkFailed(ILogger logger, string consumerTag, int channelNumber,
-                string clientProvidedName, Exception exception);
+                int connectionNumber, string clientProvidedName, Exception exception);
+
+            public static void OperationTimedOut(RabbitMqLoggers loggers, LogLevel level, string operation,
+                long timeoutMs, int channelNumber) =>
+                WriteOperationTimedOut(loggers.Channel, level, operation, timeoutMs, channelNumber,
+                    loggers.ConnectionNumber, loggers.ClientProvidedName);
+
+            [LoggerMessage(EventId = 330, EventName = "OperationTimedOut",
+                Message = "{Operation} timed out after {TimeoutMs} ms on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName})")]
+            private static partial void WriteOperationTimedOut(ILogger logger, LogLevel level, string operation,
+                long timeoutMs, int channelNumber, int connectionNumber, string clientProvidedName);
 
             public static void ClosedByBroker(RabbitMqLoggers loggers, int channelNumber, ushort replyCode, string replyText,
                 ushort classId, ushort methodId) =>
-                WriteClosedByBroker(loggers.Channel, channelNumber, loggers.ClientProvidedName, replyCode, replyText, classId,
+                WriteClosedByBroker(loggers.Channel, channelNumber, loggers.ConnectionNumber,
+                loggers.ClientProvidedName, replyCode, replyText, classId,
                     methodId);
 
             [LoggerMessage(EventId = 302, EventName = "ChannelClosedByBroker", Level = LogLevel.Warning,
-                Message = "The broker closed channel {ChannelNumber} of connection {ClientProvidedName}: {ReplyCode} {ReplyText} (class {ClassId}, method {MethodId})")]
-            private static partial void WriteClosedByBroker(ILogger logger, int channelNumber, string clientProvidedName,
+                Message = "The broker closed channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}): {ReplyCode} {ReplyText} (class {ClassId}, method {MethodId})")]
+            private static partial void WriteClosedByBroker(ILogger logger, int channelNumber, int connectionNumber,
+            string clientProvidedName,
                 ushort replyCode, string replyText, ushort classId, ushort methodId);
 
             public static bool PublishFailed(RabbitMqLoggers loggers, int channelNumber, bool isChannelOpen, string exchange,
@@ -2091,15 +2145,16 @@ namespace RabbitMQ.Client.Impl
             {
                 // A closed channel fails every publish, and what closed it is already logged.
                 LogLevel level = isChannelOpen ? LogLevel.Warning : LogLevel.Debug;
-                WritePublishFailed(loggers.Channel, level, exchange, routingKey, channelNumber, loggers.ClientProvidedName,
+                WritePublishFailed(loggers.Channel, level, exchange, routingKey, channelNumber,
+                    loggers.ConnectionNumber, loggers.ClientProvidedName,
                     exception);
                 return loggers.Channel.IsEnabled(level);
             }
 
             [LoggerMessage(EventId = 320, EventName = "messaging.send.exception",
-                Message = "Publishing to exchange '{Exchange}' with routing key '{RoutingKey}' on channel {ChannelNumber} of connection {ClientProvidedName} failed")]
+                Message = "Publishing to exchange '{Exchange}' with routing key '{RoutingKey}' on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}) failed")]
             private static partial void WritePublishFailed(ILogger logger, LogLevel level, string exchange, string routingKey,
-                int channelNumber, string clientProvidedName, Exception exception);
+                int channelNumber, int connectionNumber, string clientProvidedName, Exception exception);
         }
     }
 }

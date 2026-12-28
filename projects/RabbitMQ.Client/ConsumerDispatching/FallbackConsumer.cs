@@ -76,7 +76,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
 
         Task IAsyncBasicConsumer.HandleChannelShutdownAsync(object channel, ShutdownEventArgs reason)
         {
-            Log.ChannelShutdownUnhandled(_loggers, LogChannelNumber);
+            Log.ChannelShutdownUnhandled();
             return Task.CompletedTask;
         }
 
@@ -90,26 +90,21 @@ namespace RabbitMQ.Client.ConsumerDispatching
                     ESLog.Info($"Unhandled {callback} for tag {consumerTag}");
                 }
                 WriteConsumerCallbackUnhandled(loggers.Consumer, notification, consumerTag, channelNumber,
-                    loggers.ClientProvidedName);
+                    loggers.ConnectionNumber, loggers.ClientProvidedName);
             }
 
             [LoggerMessage(EventId = 400, EventName = "ConsumerCallbackUnhandled", Level = LogLevel.Debug,
-                Message = "Ignored {Notification} for tag {ConsumerTag} on channel {ChannelNumber} of connection {ClientProvidedName}: no consumer is registered")]
+                Message = "Ignored {Notification} for consumer tag '{ConsumerTag}' on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}): no consumer is registered")]
             private static partial void WriteConsumerCallbackUnhandled(ILogger logger, string notification, string consumerTag,
-                int channelNumber, string clientProvidedName);
+                int channelNumber, int connectionNumber, string clientProvidedName);
 
-            public static void ChannelShutdownUnhandled(RabbitMqLoggers loggers, int channelNumber)
+            public static void ChannelShutdownUnhandled()
             {
                 if (RabbitMqClientEventSource.Log.IsEnabled())
                 {
                     ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleChannelShutdownAsync)}");
                 }
-                WriteChannelShutdownUnhandled(loggers.Consumer, channelNumber, loggers.ClientProvidedName);
             }
-
-            [LoggerMessage(EventId = 401, EventName = "ChannelShutdownUnhandled", Level = LogLevel.Debug,
-                Message = "No consumer received the shutdown of channel {ChannelNumber} of connection {ClientProvidedName}")]
-            private static partial void WriteChannelShutdownUnhandled(ILogger logger, int channelNumber, string clientProvidedName);
 
             public static void DeliveryUnhandled(RabbitMqLoggers loggers, int channelNumber, string consumerTag, ulong deliveryTag)
             {
@@ -117,13 +112,14 @@ namespace RabbitMQ.Client.ConsumerDispatching
                 {
                     ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicDeliverAsync)} for tag {consumerTag}");
                 }
-                WriteDeliveryUnhandled(loggers.Consumer, consumerTag, channelNumber, loggers.ClientProvidedName, deliveryTag);
+                WriteDeliveryUnhandled(loggers.Consumer, consumerTag, channelNumber, loggers.ConnectionNumber,
+                    loggers.ClientProvidedName, deliveryTag);
             }
 
             [LoggerMessage(EventId = 402, EventName = "DeliveryUnhandled", Level = LogLevel.Warning,
-                Message = "No consumer is registered for tag {ConsumerTag} on channel {ChannelNumber} of connection {ClientProvidedName}; delivery {DeliveryTag} was not processed")]
+                Message = "No consumer is registered for consumer tag '{ConsumerTag}' on channel #{ChannelNumber} of connection #{ConnectionNumber} ({ClientProvidedName}); delivery {DeliveryTag} was not processed")]
             private static partial void WriteDeliveryUnhandled(ILogger logger, string consumerTag, int channelNumber,
-                string clientProvidedName, ulong deliveryTag);
+                int connectionNumber, string clientProvidedName, ulong deliveryTag);
         }
     }
 }

@@ -89,7 +89,8 @@ namespace Test.Unit
                 Assert.Equal(expected, logs.GetSnapshot().Select(r => r.Id.Name!).Take(expected.Length));
                 FakeLogRecord blocked = logs.GetSnapshot()[1];
                 Assert.Equal(LogLevel.Warning, blocked.Level);
-                Assert.Equal("The broker blocked connection (unnamed): low on memory", blocked.Message);
+                Assert.Equal($"The broker blocked connection #{blocked.Field("ConnectionNumber")} (unnamed): low on memory",
+                    blocked.Message);
                 Assert.Contains(new KeyValuePair<string, string?>("Reason", "low on memory"), blocked.StructuredState!);
                 Assert.Equal(new[] { LogLevel.Debug, LogLevel.Warning },
                     logs.GetSnapshot().Where(r => r.Id.Name == "HeartbeatMissed").Select(r => r.Level));
@@ -189,12 +190,99 @@ namespace Test.Unit
             await peer;
         }
 
+        // The caller's token does not end the wait for a reply, so the cancelled case reaches the timeout too.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task AChannelOpenTimeoutIsLoggedUnlessTheCallerCancelled_GH357(bool callerCancels)
+        {
+            FakeLogRecord[] records = await RunUnansweredAsync(PeerAfterOpen.Silent, async connection =>
+            {
+                using var cts = new CancellationTokenSource();
+                if (callerCancels)
+                {
+                    cts.CancelAfter(TimeSpan.FromMilliseconds(100));
+                }
+
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => connection.CreateChannelAsync(cancellationToken: cts.Token));
+            });
+
+            if (callerCancels)
+            {
+                Assert.Empty(records);
+                return;
+            }
+
+            FakeLogRecord record = Assert.Single(records);
+            Assert.Equal(LogLevel.Warning, record.Level);
+            Assert.Equal("channel.open", record.Field("Operation"));
+            Assert.Equal("1000", record.Field("TimeoutMs"));
+            Assert.Equal("orders", record.Field("ClientProvidedName"));
+            Assert.Equal(
+                $"channel.open timed out after 1000 ms on channel #1 of connection #{record.Field("ConnectionNumber")} (orders)",
+                record.Message);
+            record.AssertCategoryMatchesId();
+        }
+
+        [Theory]
+        [InlineData(false, LogLevel.Warning)]
+        [InlineData(true, LogLevel.Debug)]
+        public async Task ATimeoutDuringTopologyRecoveryIsLoggedAtDebug_GH357(bool isRecoveringTopology, LogLevel expected)
+        {
+            FakeLogRecord[] records = await RunUnansweredAsync(PeerAfterOpen.OpenChannels, async connection =>
+            {
+                await using IChannel channel = await connection.CreateChannelAsync();
+                ((RabbitMQ.Client.Impl.Channel)channel).IsRecoveringTopology = isRecoveringTopology;
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => channel.QueueDeclareAsync("orders"));
+            });
+
+            FakeLogRecord record = Assert.Single(records, r => (string)r.Field("Operation") == "queue.declare");
+            Assert.Equal(expected, record.Level);
+        }
+
+        // Runs the action against a peer that leaves it unanswered and returns the timeout records.
+        private static async Task<FakeLogRecord[]> RunUnansweredAsync(PeerAfterOpen peerAfterOpen,
+            Func<IConnection, Task> action)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            using var peerCts = new CancellationTokenSource();
+            Task peer = RunPeerAsync(listener, peerAfterOpen, peerCts.Token);
+            var logs = new FakeLogCollector();
+            using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
+            try
+            {
+                var factory = new ConnectionFactory
+                {
+                    LoggerFactory = loggerFactory,
+                    HostName = IPAddress.Loopback.ToString(),
+                    Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+                    ContinuationTimeout = TimeSpan.FromSeconds(1),
+                    RequestedHeartbeat = TimeSpan.Zero,
+                    AutomaticRecoveryEnabled = false
+                };
+
+                await using IConnection connection = await factory.CreateConnectionAsync("orders");
+                await action(connection);
+            }
+            finally
+            {
+                peerCts.Cancel();
+                listener.Stop();
+            }
+
+            await peer;
+            return logs.GetSnapshot().Where(r => r.Id.Name == "OperationTimedOut").ToArray();
+        }
+
         private enum PeerAfterOpen
         {
             Silent,
             RefuseAccess,
             Close,
-            SendMalformedFrame
+            SendMalformedFrame,
+            OpenChannels
         }
 
         private static async Task RunPeerAsync(TcpListener listener, PeerAfterOpen afterOpen,
@@ -225,7 +313,24 @@ namespace Test.Unit
                         continue;
                     }
 
-                    switch (BinaryPrimitives.ReadUInt16BigEndian(payload.AsSpan(2, 2)))
+                    ushort methodId = BinaryPrimitives.ReadUInt16BigEndian(payload.AsSpan(2, 2));
+                    if (BinaryPrimitives.ReadUInt16BigEndian(payload) == ClassConstants.Channel)
+                    {
+                        if (methodId == ChannelMethodConstants.Open && afterOpen == PeerAfterOpen.OpenChannels)
+                        {
+                            await WriteMethodAsync(stream, ChannelMethodConstants.OpenOk, new byte[4],
+                                ClassConstants.Channel, BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(1)));
+                        }
+
+                        continue;
+                    }
+
+                    if (BinaryPrimitives.ReadUInt16BigEndian(payload) != ClassConstants.Connection)
+                    {
+                        continue;
+                    }
+
+                    switch (methodId)
                     {
                         case ConnectionMethodConstants.StartOk:
                             await WriteMethodAsync(stream, ConnectionMethodConstants.Tune, new byte[8]);
@@ -284,13 +389,15 @@ namespace Test.Unit
             stream.Write(bytes, 0, bytes.Length);
         }
 
-        private static async Task WriteMethodAsync(Stream stream, ushort methodId, byte[] arguments)
+        private static async Task WriteMethodAsync(Stream stream, ushort methodId, byte[] arguments,
+            ushort classId = ClassConstants.Connection, ushort channelNumber = 0)
         {
             int payloadLength = 4 + arguments.Length;
             byte[] frame = new byte[7 + payloadLength + 1];
             frame[0] = Constants.FrameMethod;
+            BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(1), channelNumber);
             BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(3), (uint)payloadLength);
-            BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(7), ClassConstants.Connection);
+            BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(7), classId);
             BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(9), methodId);
             arguments.CopyTo(frame, 11);
             frame[frame.Length - 1] = Constants.FrameEnd;
