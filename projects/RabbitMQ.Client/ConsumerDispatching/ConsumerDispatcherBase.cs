@@ -33,8 +33,8 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
 using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.ConsumerDispatching
 {
@@ -45,13 +45,13 @@ namespace RabbitMQ.Client.ConsumerDispatching
 
         public IAsyncBasicConsumer? DefaultConsumer { get; set; }
 
-        protected ConsumerDispatcherBase(ILogger logger)
+        protected ConsumerDispatcherBase(RabbitMqLoggers loggers)
         {
-            Logger = logger;
-            _fallbackConsumer = new FallbackConsumer(logger);
+            Loggers = loggers;
+            _fallbackConsumer = new FallbackConsumer(loggers.Consumer);
         }
 
-        protected ILogger Logger { get; }
+        protected RabbitMqLoggers Loggers { get; }
 
         protected void AddConsumer(IAsyncBasicConsumer consumer, string tag)
         {

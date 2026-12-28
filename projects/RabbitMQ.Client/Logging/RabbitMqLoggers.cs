@@ -29,42 +29,33 @@
 //  Copyright (c) 2007-2026 Broadcom. All Rights Reserved.
 //---------------------------------------------------------------------------
 
-using System;
 using Microsoft.Extensions.Logging;
-using RabbitMQ.Client.Impl;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace RabbitMQ.Client.Logging
 {
-    internal enum ExceptionSignal
+    // One category per area, matching the event ID ranges listed in docs/logging.md.
+    internal sealed class RabbitMqLoggers
     {
-        SpanEvent,
-        Log,
-        SpanEventAndLog
-    }
+        public static readonly RabbitMqLoggers Null = new RabbitMqLoggers(NullLoggerFactory.Instance);
 
-    // Severities and event names follow the messaging exception conventions.
-    internal sealed class SpanExceptionRecord
-    {
-        public static readonly SpanExceptionRecord Send =
-            new(LogLevel.Warning, RabbitMQActivitySource.Log.MessagingSendException);
-
-        public static readonly SpanExceptionRecord Process =
-            new(LogLevel.Error, RabbitMQActivitySource.Log.MessagingProcessException);
-
-        public static readonly SpanExceptionRecord Connection =
-            new(LogLevel.Warning, RabbitMQActivitySource.Log.ConnectionSpanException);
-
-        public static readonly SpanExceptionRecord Recovery =
-            new(LogLevel.Error, AutorecoveringConnection.Log.ConnectionRecoveryFailed);
-
-        private SpanExceptionRecord(LogLevel level, Action<ILogger, Exception> write)
+        public RabbitMqLoggers(ILoggerFactory factory)
         {
-            Level = level;
-            Write = write;
+            Connection = factory.CreateLogger("RabbitMQ.Client.Connection");
+            Recovery = factory.CreateLogger("RabbitMQ.Client.Recovery");
+            Channel = factory.CreateLogger("RabbitMQ.Client.Channel");
+            Consumer = factory.CreateLogger("RabbitMQ.Client.Consumer");
+            Tracing = factory.CreateLogger("RabbitMQ.Client.Tracing");
         }
 
-        public LogLevel Level { get; }
+        public ILogger Connection { get; }
 
-        public Action<ILogger, Exception> Write { get; }
+        public ILogger Recovery { get; }
+
+        public ILogger Channel { get; }
+
+        public ILogger Consumer { get; }
+
+        public ILogger Tracing { get; }
     }
 }

@@ -31,6 +31,7 @@
 
 using System;
 using Microsoft.Extensions.Logging;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client
 {
@@ -39,29 +40,35 @@ namespace RabbitMQ.Client
         // 5xx: tracing. IDs are unique across the client, see TestLogging.EventIdsAndNamesAreStable.
         internal static partial class Log
         {
+            public static void TracingContextExtractorFailed(ILogger logger, Exception exception)
+            {
+                ESLog.Error("A tracing context extractor threw; the message is traced without its upstream context.", exception);
+                WriteTracingContextExtractorFailed(logger, exception);
+            }
+
             [LoggerMessage(EventId = 500, EventName = "TracingContextExtractorFailed", Level = LogLevel.Error,
                 Message = "A tracing context extractor threw; the message is traced without its upstream context")]
-            public static partial void TracingContextExtractorFailed(ILogger logger, Exception exception);
+            private static partial void WriteTracingContextExtractorFailed(ILogger logger, Exception exception);
+
+            public static void ActivityStartFailed(ILogger logger, Exception exception)
+            {
+                ESLog.Error("An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span.", exception);
+                WriteActivityStartFailed(logger, exception);
+            }
 
             [LoggerMessage(EventId = 501, EventName = "ActivityStartFailed", Level = LogLevel.Error,
                 Message = "An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span")]
-            public static partial void ActivityStartFailed(ILogger logger, Exception exception);
+            private static partial void WriteActivityStartFailed(ILogger logger, Exception exception);
+
+            public static void ActivityStopFailed(ILogger logger, Exception exception)
+            {
+                ESLog.Error("An ActivityListener callback threw while stopping a RabbitMQ span.", exception);
+                WriteActivityStopFailed(logger, exception);
+            }
 
             [LoggerMessage(EventId = 502, EventName = "ActivityStopFailed", Level = LogLevel.Error,
                 Message = "An ActivityListener callback threw while stopping a RabbitMQ span")]
-            public static partial void ActivityStopFailed(ILogger logger, Exception exception);
-
-            [LoggerMessage(EventId = 510, EventName = "messaging.send.exception", Level = LogLevel.Warning,
-                Message = "RabbitMQ publish failed")]
-            public static partial void MessagingSendException(ILogger logger, Exception exception);
-
-            [LoggerMessage(EventId = 511, EventName = "messaging.process.exception", Level = LogLevel.Error,
-                Message = "RabbitMQ consumer failed to process a message")]
-            public static partial void MessagingProcessException(ILogger logger, Exception exception);
-
-            [LoggerMessage(EventId = 512, EventName = "rabbitmq.client.connection.exception", Level = LogLevel.Warning,
-                Message = "RabbitMQ connection attempt failed")]
-            public static partial void ConnectionSpanException(ILogger logger, Exception exception);
+            private static partial void WriteActivityStopFailed(ILogger logger, Exception exception);
         }
     }
 }

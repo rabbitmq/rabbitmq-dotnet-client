@@ -35,7 +35,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                         Activity? activity = RabbitMQActivitySource.SubscriberHasListeners
                                             ? RabbitMQActivitySource.Deliver(work.RoutingKey!, work.Exchange!,
                                                 work.DeliveryTag, work.BasicProperties!, work.Body.Size,
-                                                RabbitMQActivitySource.ResolveTracingOptions(_channel.TracingOptions), Logger)
+                                                RabbitMQActivitySource.ResolveTracingOptions(_channel.TracingOptions), Loggers.Tracing)
                                             : null;
                                         try
                                         {
@@ -61,21 +61,22 @@ namespace RabbitMQ.Client.ConsumerDispatching
                                                  * (Quiesce -> _shutdownCts.Cancel), so a
                                                  * cancellation-aware consumer throwing
                                                  * OperationCanceledException on shutdown is not a
-                                                 * delivery failure and is not recorded on the span,
+                                                 * delivery failure and is neither logged nor recorded on the span,
                                                  * matching the publish and connection paths. The
                                                  * rethrow is unchanged: the outer catch still reports
                                                  * it via OnCallbackExceptionAsync. See issue #1967.
                                                  */
                                                 if (!(e is OperationCanceledException && work.CancellationToken.IsCancellationRequested))
                                                 {
-                                                    activity.SetActivityError(e, Logger, SpanExceptionRecord.Process);
+                                                    bool isLogged = Log.ProcessFailed(Loggers.Consumer, e);
+                                                    activity.SetActivityError(e, isLogged);
                                                 }
                                                 throw;
                                             }
                                         }
                                         finally
                                         {
-                                            RabbitMQActivitySource.SafeDispose(activity, Logger);
+                                            RabbitMQActivitySource.SafeDispose(activity, Loggers.Tracing);
                                         }
                                         break;
                                     case WorkType.Cancel:
@@ -118,8 +119,7 @@ namespace RabbitMQ.Client.ConsumerDispatching
                 {
                     using (work)
                     {
-                        ESLog.Warn($"discarding consumer work: {work.WorkType}");
-                        Log.ConsumerWorkDiscarded(Logger, work.WorkType, work.ConsumerTag);
+                        Log.ConsumerWorkDiscarded(Loggers.Consumer, work.WorkType, work.ConsumerTag);
                     }
                 }
             }
@@ -127,9 +127,28 @@ namespace RabbitMQ.Client.ConsumerDispatching
 
         private static partial class Log
         {
+            public static void ConsumerWorkDiscarded(ILogger logger, WorkType workType, string? consumerTag)
+            {
+                if (RabbitMqClientEventSource.Log.IsEnabled())
+                {
+                    ESLog.Warn($"discarding consumer work: {workType}");
+                }
+                WriteConsumerWorkDiscarded(logger, workType, consumerTag);
+            }
+
             [LoggerMessage(EventId = 410, EventName = "ConsumerWorkDiscarded", Level = LogLevel.Warning,
                 Message = "Discarded consumer work {WorkType} for consumer tag {ConsumerTag}")]
-            public static partial void ConsumerWorkDiscarded(ILogger logger, WorkType workType, string? consumerTag);
+            private static partial void WriteConsumerWorkDiscarded(ILogger logger, WorkType workType, string? consumerTag);
+
+            public static bool ProcessFailed(ILogger logger, Exception exception)
+            {
+                WriteProcessFailed(logger, exception);
+                return logger.IsEnabled(LogLevel.Error);
+            }
+
+            [LoggerMessage(EventId = 430, EventName = "messaging.process.exception", Level = LogLevel.Error,
+                Message = "RabbitMQ consumer failed to process a message")]
+            private static partial void WriteProcessFailed(ILogger logger, Exception exception);
         }
     }
 }

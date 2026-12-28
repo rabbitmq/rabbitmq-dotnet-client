@@ -36,9 +36,9 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading.RateLimiting;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging.Abstractions;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Logging;
 using Xunit;
 
 using ImplChannel = RabbitMQ.Client.Impl.Channel;
@@ -184,14 +184,14 @@ namespace Test.Unit
                 "ConsumerDispatchConcurrency",
                 "ContinuationTimeout",
                 "InternalConsumerDispatchConcurrency",
-                "Logger",
+                "Loggers",
                 "OutstandingPublisherConfirmationsRateLimiter",
                 "PublisherConfirmationTrackingEnabled",
                 "PublisherConfirmationsEnabled",
                 "TracingOptions",
                 "_connectionConfigConsumerDispatchConcurrency",
                 "_connectionConfigContinuationTimeout",
-                "_connectionConfigLogger",
+                "_connectionConfigLoggers",
                 "_connectionConfigTracingOptions"
             };
 
@@ -309,7 +309,7 @@ namespace Test.Unit
                 consumerDispatchConcurrency: consumerDispatchConcurrency,
                 tracingOptions: tracingOptions,
                 frameHandlerFactoryAsync: (_, _) => throw new NotSupportedException("not connected in this test"),
-                logger: NullLogger.Instance);
+                loggers: RabbitMqLoggers.Null);
         }
     }
 }

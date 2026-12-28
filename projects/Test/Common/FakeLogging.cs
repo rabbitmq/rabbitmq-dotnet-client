@@ -35,6 +35,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
+using Xunit;
 
 namespace Test
 {
@@ -64,6 +65,13 @@ namespace Test
 
                 await Task.Delay(50);
             }
+        }
+
+        // Event ID ranges and categories line up, see docs/logging.md.
+        public static void AssertCategoryMatchesId(this FakeLogRecord record)
+        {
+            string[] areas = { "Connection", "Recovery", "Channel", "Consumer", "Tracing" };
+            Assert.Equal($"RabbitMQ.Client.{areas[record.Id.Id / 100 - 1]}", record.Category);
         }
 
         public static object Field(this FakeLogRecord record, string name) =>

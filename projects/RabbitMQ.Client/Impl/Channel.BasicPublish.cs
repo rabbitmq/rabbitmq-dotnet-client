@@ -38,7 +38,6 @@ using System.Threading;
 using System.Threading.RateLimiting;
 using System.Threading.Tasks;
 using RabbitMQ.Client.Framing;
-using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.Impl
 {
@@ -107,8 +106,8 @@ namespace RabbitMQ.Client.Impl
 
         private void ThrowIfNullAddress(CachedString exchange, CachedString routingKey, IDisposable? bodyOwner)
         {
-            BodyOwner.DisposeOwnerAndThrowIfNull(exchange, bodyOwner, nameof(exchange), Logger);
-            BodyOwner.DisposeOwnerAndThrowIfNull(routingKey, bodyOwner, nameof(routingKey), Logger);
+            BodyOwner.DisposeOwnerAndThrowIfNull(exchange, bodyOwner, nameof(exchange), Loggers.Connection);
+            BodyOwner.DisposeOwnerAndThrowIfNull(routingKey, bodyOwner, nameof(routingKey), Loggers.Connection);
         }
 
         /// <summary>
@@ -123,7 +122,7 @@ namespace RabbitMQ.Client.Impl
         {
             if (body.Length > int.MaxValue)
             {
-                BodyOwner.Dispose(bodyOwner, Logger);
+                BodyOwner.Dispose(bodyOwner, Loggers.Connection);
                 throw new ArgumentOutOfRangeException(nameof(body), body.Length,
                     $"Message body of {body.Length} bytes exceeds the maximum of {int.MaxValue} bytes.");
             }
@@ -180,7 +179,7 @@ namespace RabbitMQ.Client.Impl
                     {
                         tracing = RabbitMQActivitySource.ResolveTracingOptions(TracingOptions);
                         sendActivity = RabbitMQActivitySource.BasicPublish(routingKey, exchange, body.Length,
-                            basicProperties, tracing, Logger);
+                            basicProperties, tracing, Loggers.Tracing);
                     }
 
                     publisherConfirmationInfo = MaybeStartPublisherConfirmationTracking();
@@ -217,7 +216,8 @@ namespace RabbitMQ.Client.Impl
                         ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
                     if (!isCallerCancellation)
                     {
-                        sendActivity.SetActivityError(ex, Logger, SpanExceptionRecord.Send);
+                        bool isLogged = Log.PublishFailed(Loggers.Channel, IsOpen, exchange, routingKey, ex);
+                        sendActivity.SetActivityError(ex, isLogged);
                         recordedSendError = ex;
                     }
 
@@ -264,7 +264,8 @@ namespace RabbitMQ.Client.Impl
                     }
                     catch (Exception ex) when (!ReferenceEquals(ex, recordedSendError))
                     {
-                        sendActivity.SetActivityError(ex, Logger, SpanExceptionRecord.Send);
+                        bool isLogged = Log.PublishFailed(Loggers.Channel, IsOpen, exchange, routingKey, ex);
+                        sendActivity.SetActivityError(ex, isLogged);
                         throw;
                     }
                     finally
@@ -279,7 +280,7 @@ namespace RabbitMQ.Client.Impl
             {
                 if (!bodyOwnerTransferred)
                 {
-                    BodyOwner.Dispose(bodyOwner, Logger);
+                    BodyOwner.Dispose(bodyOwner, Loggers.Connection);
                 }
             }
         }
@@ -337,7 +338,7 @@ namespace RabbitMQ.Client.Impl
                     {
                         tracing = RabbitMQActivitySource.ResolveTracingOptions(TracingOptions);
                         sendActivity = RabbitMQActivitySource.BasicPublish(routingKey, exchange, (int)body.Length,
-                            basicProperties, tracing, Logger);
+                            basicProperties, tracing, Loggers.Tracing);
                     }
 
                     publisherConfirmationInfo = MaybeStartPublisherConfirmationTracking();
@@ -374,7 +375,8 @@ namespace RabbitMQ.Client.Impl
                         ex is OperationCanceledException && cancellationToken.IsCancellationRequested;
                     if (!isCallerCancellation)
                     {
-                        sendActivity.SetActivityError(ex, Logger, SpanExceptionRecord.Send);
+                        bool isLogged = Log.PublishFailed(Loggers.Channel, IsOpen, exchange, routingKey, ex);
+                        sendActivity.SetActivityError(ex, isLogged);
                         recordedSendError = ex;
                     }
 
@@ -421,7 +423,8 @@ namespace RabbitMQ.Client.Impl
                     }
                     catch (Exception ex) when (!ReferenceEquals(ex, recordedSendError))
                     {
-                        sendActivity.SetActivityError(ex, Logger, SpanExceptionRecord.Send);
+                        bool isLogged = Log.PublishFailed(Loggers.Channel, IsOpen, exchange, routingKey, ex);
+                        sendActivity.SetActivityError(ex, isLogged);
                         throw;
                     }
                     finally
@@ -436,7 +439,7 @@ namespace RabbitMQ.Client.Impl
             {
                 if (!bodyOwnerTransferred)
                 {
-                    BodyOwner.Dispose(bodyOwner, Logger);
+                    BodyOwner.Dispose(bodyOwner, Loggers.Connection);
                 }
             }
         }

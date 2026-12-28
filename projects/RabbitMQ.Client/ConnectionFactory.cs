@@ -318,7 +318,8 @@ namespace RabbitMQ.Client
         }
 
         /// <summary>
-        /// Creates the logger, category <c>RabbitMQ.Client</c>, of each connection created after it is set.
+        /// Creates the loggers of each connection created after it is set. Their categories, such as
+        /// <c>RabbitMQ.Client.Connection</c>, start with <c>RabbitMQ.Client</c>.
         /// Null, the default, disables logging.
         /// </summary>
         public ILoggerFactory? LoggerFactory { get; set; }
@@ -643,7 +644,7 @@ namespace RabbitMQ.Client
             SslOption? factorySsl = Ssl?.Clone();
             endpointResolver = new TlsEndpointResolver(endpointResolver, factorySsl is { Enabled: true } ? factorySsl : null);
 
-            using Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(false, config.Logger);
+            using Activity? connectionActivity = RabbitMQActivitySource.OpenConnection(false, config.Loggers.Tracing);
             try
             {
                 if (AutomaticRecoveryEnabled)
@@ -664,7 +665,8 @@ namespace RabbitMQ.Client
                     }
 
                     IFrameHandler frameHandler = await endpointResolver
-                        .SelectOneAsync(config.FrameHandlerFactoryAsync, config.Logger, cancellationToken)
+                        .SelectOneAsync(config.FrameHandlerFactoryAsync, config.Loggers, config.LogClientProvidedName,
+                            cancellationToken)
                         .ConfigureAwait(false);
                     connectionActivity?.SetNetworkTags(frameHandler);
                     var c = new Connection(config, frameHandler);
@@ -685,15 +687,16 @@ namespace RabbitMQ.Client
                 // matches what the caller observes rather than splitting one outcome across
                 // two buckets. See issue #1967.
                 var brokerUnreachableException = new BrokerUnreachableException(ex);
-                connectionActivity.SetActivityError(brokerUnreachableException, config.Logger,
-                    SpanExceptionRecord.Connection);
+                bool isLogged = Connection.Log.ConnectionFailed(config.Loggers.Connection, config.LogClientProvidedName,
+                    brokerUnreachableException);
+                connectionActivity.SetActivityError(brokerUnreachableException, isLogged);
                 throw brokerUnreachableException;
             }
         }
 
         private ConnectionConfig CreateConfig(string? clientProvidedName)
         {
-            ILogger logger = LoggerFactory?.CreateLogger("RabbitMQ.Client") ?? NullLogger.Instance;
+            var loggers = new RabbitMqLoggers(LoggerFactory ?? NullLoggerFactory.Instance);
             return new ConnectionConfig(
                 VirtualHost,
                 UserName,
@@ -715,9 +718,9 @@ namespace RabbitMQ.Client
                 RequestedConnectionTimeout,
                 ConsumerDispatchConcurrency,
                 TracingOptions?.Copy(),
-                (endpoint, cancellationToken) => CreateFrameHandlerAsync(endpoint, cancellationToken, logger,
+                (endpoint, cancellationToken) => CreateFrameHandlerAsync(endpoint, cancellationToken, loggers.Connection,
                     ConnectionConfig.ToLogName(clientProvidedName)),
-                logger);
+                loggers);
         }
 
         internal async Task<IFrameHandler> CreateFrameHandlerAsync(

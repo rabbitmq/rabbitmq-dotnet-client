@@ -75,7 +75,7 @@ namespace RabbitMQ.Client.Impl
         // dispatcher starts. docs/internal/opentelemetry-tracing-review.md.
         internal ConnectionTracingOptions? TracingOptions { get; }
 
-        internal ILogger Logger { get; }
+        internal RabbitMqLoggers Loggers { get; }
 
         // One resolve per basic.get, shared by the hit and the empty branch. Two resolves could
         // straddle a change to the process-wide default and give one span its name from one
@@ -85,8 +85,8 @@ namespace RabbitMQ.Client.Impl
             ResolvedTracingOptions tracing = RabbitMQActivitySource.ResolveTracingOptions(TracingOptions);
             return result != null
                 ? RabbitMQActivitySource.BasicGet(queue, result.RoutingKey, result.Exchange, result.DeliveryTag,
-                    result.BasicProperties, result.Body.Length, tracing, Logger)
-                : RabbitMQActivitySource.BasicGetEmpty(queue, tracing, Logger);
+                    result.BasicProperties, result.Body.Length, tracing, Loggers.Tracing)
+                : RabbitMQActivitySource.BasicGetEmpty(queue, tracing, Loggers.Tracing);
         }
 
         private bool _disposed;
@@ -96,7 +96,7 @@ namespace RabbitMQ.Client.Impl
         {
             ContinuationTimeout = createChannelOptions.ContinuationTimeout;
             TracingOptions = createChannelOptions.TracingOptions;
-            Logger = createChannelOptions.Logger;
+            Loggers = createChannelOptions.Loggers;
             ConsumerDispatcher = new AsyncConsumerDispatcher(this, createChannelOptions.InternalConsumerDispatchConcurrency);
             Func<Exception, string, CancellationToken, Task> onExceptionAsync = (exception, context, cancellationToken) =>
                 OnCallbackExceptionAsync(CallbackExceptionEventArgs.Build(exception, context, cancellationToken));
@@ -866,8 +866,7 @@ namespace RabbitMQ.Client.Impl
             }
             catch (Exception ex)
             {
-                Logging.ESLog.Error("Sending basic.cancel-ok failed unexpectedly.", ex);
-                Log.CancelOkFailed(Logger, ex);
+                Log.CancelOkFailed(Loggers.Channel, ex);
             }
         }
 
@@ -914,6 +913,8 @@ namespace RabbitMQ.Client.Impl
                     channelClose._replyText,
                     channelClose._classId,
                     channelClose._methodId));
+                Log.ClosedByBroker(Loggers.Channel, Session.Connection.LogClientProvidedName, ChannelNumber,
+                    channelClose._replyCode, channelClose._replyText);
 
                 await Session.CloseAsync(_closeReason, notify: false)
                     .ConfigureAwait(false);
@@ -1245,7 +1246,7 @@ namespace RabbitMQ.Client.Impl
                     }
                     finally
                     {
-                        RabbitMQActivitySource.SafeDispose(activity, Logger);
+                        RabbitMQActivitySource.SafeDispose(activity, Loggers.Tracing);
                     }
                 }
                 catch (OperationCanceledException)
@@ -2052,9 +2053,33 @@ namespace RabbitMQ.Client.Impl
 
         private static partial class Log
         {
+            public static void CancelOkFailed(ILogger logger, Exception exception)
+            {
+                ESLog.Error("Sending basic.cancel-ok failed unexpectedly.", exception);
+                WriteCancelOkFailed(logger, exception);
+            }
+
             [LoggerMessage(EventId = 310, EventName = "CancelOkFailed", Level = LogLevel.Error,
                 Message = "Sending basic.cancel-ok failed unexpectedly")]
-            public static partial void CancelOkFailed(ILogger logger, Exception exception);
+            private static partial void WriteCancelOkFailed(ILogger logger, Exception exception);
+
+            [LoggerMessage(EventId = 302, EventName = "ChannelClosedByBroker", Level = LogLevel.Warning,
+                Message = "Channel {ChannelNumber} of connection {ClientProvidedName} closed by the broker: {ReplyCode} {ReplyText}")]
+            public static partial void ClosedByBroker(ILogger logger, string clientProvidedName, int channelNumber,
+                ushort replyCode, string replyText);
+
+            public static bool PublishFailed(ILogger logger, bool isChannelOpen, string exchange, string routingKey, Exception exception)
+            {
+                // A closed channel fails every publish, and what closed it is already logged.
+                LogLevel level = isChannelOpen ? LogLevel.Warning : LogLevel.Debug;
+                WritePublishFailed(logger, level, exchange, routingKey, exception);
+                return logger.IsEnabled(level);
+            }
+
+            [LoggerMessage(EventId = 320, EventName = "messaging.send.exception",
+                Message = "Publishing to exchange '{Exchange}' with routing key '{RoutingKey}' failed")]
+            private static partial void WritePublishFailed(ILogger logger, LogLevel level, string exchange, string routingKey,
+                Exception exception);
         }
     }
 }

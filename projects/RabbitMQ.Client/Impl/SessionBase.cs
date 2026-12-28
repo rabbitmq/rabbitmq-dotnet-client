@@ -89,7 +89,7 @@ namespace RabbitMQ.Client.Impl
         public Connection Connection { get; }
 
         // Some tests build a session without a connection.
-        private ILogger Logger => ((Connection?)Connection)?.Logger ?? NullLogger.Instance;
+        private ILogger Logger => ((Connection?)Connection)?.Loggers.Connection ?? NullLogger.Instance;
 
         public bool ServerAcceptsConsumerCancelOk => Connection.ServerAcceptsConsumerCancelOk;
 

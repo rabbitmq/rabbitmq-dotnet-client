@@ -432,7 +432,6 @@ namespace RabbitMQ.Client.Impl
                 _channelWriter.TryComplete(ex);
                 // A failed serialization can leave a partial frame in the pipe. #2108.
                 CloseSocket();
-                ESLog.Error("Background socket write loop has crashed", ex);
                 Log.SocketWriteLoopFailed(_logger, _clientProvidedName, ex);
                 throw;
             }
@@ -479,9 +478,15 @@ namespace RabbitMQ.Client.Impl
 
         private static partial class Log
         {
+            public static void SocketWriteLoopFailed(ILogger logger, string clientProvidedName, Exception exception)
+            {
+                ESLog.Error("Background socket write loop has crashed", exception);
+                WriteSocketWriteLoopFailed(logger, clientProvidedName, exception);
+            }
+
             [LoggerMessage(EventId = 120, EventName = "SocketWriteLoopFailed", Level = LogLevel.Error,
                 Message = "Connection {ClientProvidedName} background socket write loop has crashed")]
-            public static partial void SocketWriteLoopFailed(ILogger logger, string clientProvidedName, Exception exception);
+            private static partial void WriteSocketWriteLoopFailed(ILogger logger, string clientProvidedName, Exception exception);
         }
     }
 }

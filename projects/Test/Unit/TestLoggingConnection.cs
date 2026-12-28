@@ -57,7 +57,7 @@ namespace Test.Unit
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             using var peerCts = new CancellationTokenSource();
-            Task peer = RunPeerAsync(listener, peerCts.Token);
+            Task peer = RunPeerAsync(listener, PeerAfterOpen.Silent, peerCts.Token);
             try
             {
                 var logs = new FakeLogCollector();
@@ -73,6 +73,7 @@ namespace Test.Unit
                 };
 
                 await using IConnection connection = await factory.CreateConnectionAsync();
+                // The follow-up to the heartbeat timeout is the general event.
                 await logs.WaitForAsync("ConnectionCloseFailed", TimeSpan.FromSeconds(30));
 
                 string[] expected =
@@ -83,7 +84,7 @@ namespace Test.Unit
                     "HeartbeatMissed",
                     "HeartbeatMissed",
                     "HeartbeatMissed",
-                    "ConnectionCloseFailed"
+                    "HeartbeatTimedOut"
                 };
                 Assert.Equal(expected, logs.GetSnapshot().Select(r => r.Id.Name!).Take(expected.Length));
                 FakeLogRecord blocked = logs.GetSnapshot()[1];
@@ -93,6 +94,8 @@ namespace Test.Unit
                 Assert.Equal(new[] { LogLevel.Debug, LogLevel.Warning, LogLevel.Warning },
                     logs.GetSnapshot().Where(r => r.Id.Name == "HeartbeatMissed").Select(r => r.Level).Take(3));
                 Assert.DoesNotContain(logs.GetSnapshot(), r => r.Message.Contains("secret-password"));
+                Assert.Equal(0, logs.CountOf("SocketClosedUnexpectedly"));
+                Assert.All(logs.GetSnapshot(), r => r.AssertCategoryMatchesId());
             }
             finally
             {
@@ -103,7 +106,54 @@ namespace Test.Unit
             await peer;
         }
 
-        private static async Task RunPeerAsync(TcpListener listener, CancellationToken cancellationToken)
+        [Theory]
+        [InlineData("Close", "SocketClosedUnexpectedly")]
+        [InlineData("SendMalformedFrame", "ProtocolError")]
+        public async Task LogsTheCauseOfALostConnection_GH357(string peerAfterOpen, string eventName)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            using var peerCts = new CancellationTokenSource();
+            Task peer = RunPeerAsync(listener, (PeerAfterOpen)Enum.Parse(typeof(PeerAfterOpen), peerAfterOpen), peerCts.Token);
+            try
+            {
+                var logs = new FakeLogCollector();
+                using ILoggerFactory loggerFactory = FakeLogging.CreateFactory(logs);
+                var factory = new ConnectionFactory
+                {
+                    LoggerFactory = loggerFactory,
+                    HostName = IPAddress.Loopback.ToString(),
+                    Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+                    AutomaticRecoveryEnabled = false
+                };
+
+                await using IConnection connection = await factory.CreateConnectionAsync();
+                await logs.WaitForAsync(eventName, TimeSpan.FromSeconds(30));
+
+                FakeLogRecord entry = logs.GetSnapshot().First(r => r.Id.Name == eventName);
+                Assert.Equal(LogLevel.Error, entry.Level);
+                Assert.NotNull(entry.Exception);
+                entry.AssertCategoryMatchesId();
+                Assert.Equal(0, logs.CountOf("HeartbeatTimedOut"));
+            }
+            finally
+            {
+                peerCts.Cancel();
+                listener.Stop();
+            }
+
+            await peer;
+        }
+
+        private enum PeerAfterOpen
+        {
+            Silent,
+            Close,
+            SendMalformedFrame
+        }
+
+        private static async Task RunPeerAsync(TcpListener listener, PeerAfterOpen afterOpen,
+            CancellationToken cancellationToken)
         {
             try
             {
@@ -137,8 +187,22 @@ namespace Test.Unit
                             break;
                         case ConnectionMethodConstants.Open:
                             await WriteMethodAsync(stream, ConnectionMethodConstants.OpenOk, new byte[1]);
-                            // Let the client finish opening, then send nothing more so heartbeats go missing.
+                            // Let the client finish opening.
                             await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+                            if (afterOpen == PeerAfterOpen.Close)
+                            {
+                                return;
+                            }
+
+                            if (afterOpen == PeerAfterOpen.SendMalformedFrame)
+                            {
+                                // A heartbeat frame whose end marker is wrong.
+                                byte[] malformed = { Constants.FrameHeartbeat, 0, 0, 0, 0, 0, 0, 0 };
+                                await stream.WriteAsync(malformed, 0, malformed.Length);
+                                break;
+                            }
+
+                            // Nothing follows the two frames below, so heartbeats go missing.
                             byte[] reason = Encoding.UTF8.GetBytes("low on memory");
                             byte[] blocked = new byte[reason.Length + 1];
                             blocked[0] = (byte)reason.Length;

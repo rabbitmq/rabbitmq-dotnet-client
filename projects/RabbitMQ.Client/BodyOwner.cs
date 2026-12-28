@@ -31,6 +31,7 @@
 
 using System;
 using Microsoft.Extensions.Logging;
+using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client
 {
@@ -58,7 +59,6 @@ namespace RabbitMQ.Client
                 // Application cleanup must not replace a publish failure or stop the I/O loop. #2108.
                 try
                 {
-                    Logging.ESLog.Error("A message body owner threw from Dispose.", ex);
                     Log.BodyOwnerDisposeFailed(logger, ex);
                 }
                 catch
@@ -70,9 +70,15 @@ namespace RabbitMQ.Client
 
         private static partial class Log
         {
+            public static void BodyOwnerDisposeFailed(ILogger logger, Exception exception)
+            {
+                ESLog.Error("A message body owner threw from Dispose.", exception);
+                WriteBodyOwnerDisposeFailed(logger, exception);
+            }
+
             [LoggerMessage(EventId = 130, EventName = "BodyOwnerDisposeFailed", Level = LogLevel.Error,
                 Message = "A message body owner threw from Dispose")]
-            public static partial void BodyOwnerDisposeFailed(ILogger logger, Exception exception);
+            private static partial void WriteBodyOwnerDisposeFailed(ILogger logger, Exception exception);
         }
     }
 }

@@ -320,21 +320,19 @@ Nothing in the .NET stack supports this yet, verified rather than assumed:
 
 ### How the opt-in works
 
-The default keeps span events: `RabbitMQ.Client` 7.x is a stable major version. `OTEL_SEMCONV_EXCEPTION_SIGNAL_OPT_IN` is read once per process, and `SetActivityError` follows it:
+The default keeps span events: `RabbitMQ.Client` 7.x is a stable major version. Failures are logged whenever a `LoggerFactory` is set, with or without a span and whatever the value of `OTEL_SEMCONV_EXCEPTION_SIGNAL_OPT_IN`, so a user who only configures logging sees them. The variable is read once per process and decides only whether `SetActivityError` also adds the exception to the span:
 
-| Value | Span event | Log record |
-|---|---|---|
-| unset or unknown | yes | no |
-| `logs` | only when no record was written | yes |
-| `logs/dup` | yes | yes |
+| Value | Exception on the span |
+|---|---|
+| unset or unknown | yes |
+| `logs` | only when no record was written |
+| `logs/dup` | yes |
 
 "No record was written" covers a connection without a `LoggerFactory` and a level that is disabled, so the exception is not dropped.
 
-Severities and event names follow `messaging-exceptions.md`, both in Development status: `messaging.send.exception` is `Warning` and `messaging.process.exception` is `Error`. The connection spans have no convention there, so they use `rabbitmq.client.connection.exception` at `Warning`. A failed recovery reconnect is already logged at `Error` in every mode, and that record is the one for its span; it is written while the span is current and no second record follows.
+Severities and event names follow `messaging-exceptions.md`, both in Development status: `messaging.send.exception` is `Warning` and `messaging.process.exception` is `Error`. The connection spans have no convention there: a failed connect is `rabbitmq.client.connection.exception` at `Warning`, and each failed endpoint attempt is `ConnectionAttemptFailed` at `Debug`, so at the default minimum level the attempt span keeps its exception under `logs` too. A failed recovery reconnect is `ConnectionRecoveryFailed` at `Error`.
 
-A failed connect produces one record for each failed endpoint attempt and one for the connect span, matching the span events.
-
-The record is written with the failing span as `Activity.Current`. The application's own `CallbackExceptionAsync` handler still runs after the `deliver` span has stopped, so anything it logs is not correlated with that span.
+The record is written with the failing span as `Activity.Current`: each site logs in the method that started the span, so nothing sets it. The application's own `CallbackExceptionAsync` handler still runs after the `deliver` span has stopped, so anything it logs is not correlated with that span.
 
 Tracked in #1992.
 

@@ -429,7 +429,6 @@ namespace RabbitMQ.Client
             }
             catch (Exception ex)
             {
-                Logging.ESLog.Error("A tracing context extractor threw; the message is traced without its upstream context.", ex);
                 Log.TracingContextExtractorFailed(logger, ex);
                 return default;
             }
@@ -450,7 +449,6 @@ namespace RabbitMQ.Client
             }
             catch (Exception ex)
             {
-                Logging.ESLog.Error("An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span.", ex);
                 Log.ActivityStartFailed(logger, ex);
                 RestoreCurrentIf(activity, previous);
                 return null;
@@ -478,7 +476,6 @@ namespace RabbitMQ.Client
             }
             catch (Exception ex)
             {
-                Logging.ESLog.Error("An ActivityListener callback threw while starting a RabbitMQ span; continuing without a span.", ex);
                 Log.ActivityStartFailed(logger, ex);
                 RestoreCurrentIf(activity, previous);
                 return null;
@@ -511,7 +508,6 @@ namespace RabbitMQ.Client
             }
             catch (Exception ex)
             {
-                Logging.ESLog.Error("An ActivityListener callback threw while stopping a RabbitMQ span.", ex);
                 Log.ActivityStopFailed(logger, ex);
             }
 
@@ -746,23 +742,9 @@ namespace RabbitMQ.Client
          * fires even on a PropagationData-sampled span. That is deliberate: failure paths
          * are not hot, and guarding it would reintroduce the inconsistency above.
          *
-         * OTEL_SEMCONV_EXCEPTION_SIGNAL_OPT_IN moves the exception from the span event to a
-         * log record; status and error.type are unaffected. docs/internal/opentelemetry-tracing-review.md.
+         * OTEL_SEMCONV_EXCEPTION_SIGNAL_OPT_IN only decides whether an exception that was logged
+         * is also on the span; status and error.type are unaffected. docs/internal/opentelemetry-tracing-review.md.
          */
-        internal static void SetActivityError(this Activity? activity, Exception exception, ILogger logger,
-            SpanExceptionRecord record)
-        {
-            if (activity is null)
-            {
-                return;
-            }
-
-            bool isLogged = ExceptionSignal != ExceptionSignal.SpanEvent
-                && TryLogSpanException(activity, exception, logger, record);
-            activity.SetActivityError(exception, isLogged);
-        }
-
-        // isLogged: a log record already carries the exception.
         internal static void SetActivityError(this Activity? activity, Exception exception, bool isLogged)
         {
             if (activity is null)
@@ -777,26 +759,6 @@ namespace RabbitMQ.Client
 
             activity.SetStatus(ActivityStatusCode.Error, exception.Message);
             activity.SetTag(ErrorType, exception.GetType().FullName);
-        }
-
-        // Writes the record with the failing span current. False when the level is disabled.
-        internal static bool TryLogSpanException(Activity? activity, Exception exception, ILogger logger,
-            SpanExceptionRecord record)
-        {
-            if (!logger.IsEnabled(record.Level))
-            {
-                return false;
-            }
-
-            Activity? previous = Activity.Current;
-            if (activity is not null)
-            {
-                Activity.Current = activity;
-            }
-
-            record.Write(logger, exception);
-            RestoreCurrentIf(activity, previous);
-            return true;
         }
 
         internal static ExceptionSignal ParseExceptionSignal(string? value)

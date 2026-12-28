@@ -231,7 +231,7 @@ namespace Test.Integration
             Assert.Equal(connections, _logs.CountOf("ConnectionClosedByBroker"));
             Assert.Equal(connections, _logs.CountOf("RecoveryStarted"));
             Assert.Equal(connections, _logs.CountOf("RecoverySucceeded"));
-            Assert.All(_logs.GetSnapshot(), e => Assert.Equal("RabbitMQ.Client", e.Category));
+            Assert.All(_logs.GetSnapshot(), e => e.AssertCategoryMatchesId());
         }
 
         // Fails one recovery attempt, so there is an error to log.
@@ -275,7 +275,7 @@ namespace Test.Integration
             public async Task<uint> MessageCountAsync() => await _channel.MessageCountAsync(_queue);
 
             public ILogger CreateLogger(string categoryName) =>
-                categoryName == "RabbitMQ.Client" ? this : NullLogger.Instance;
+                categoryName.StartsWith("RabbitMQ.Client.", StringComparison.Ordinal) ? this : NullLogger.Instance;
 
             public IDisposable BeginScope<TState>(TState state) => null;
 

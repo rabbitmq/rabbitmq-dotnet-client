@@ -37,7 +37,6 @@ using System.Threading.Tasks;
 using RabbitMQ.Client.Events;
 using RabbitMQ.Client.Exceptions;
 using RabbitMQ.Client.Framing;
-using RabbitMQ.Client.Logging;
 
 namespace RabbitMQ.Client.Impl
 {
@@ -57,7 +56,7 @@ namespace RabbitMQ.Client.Impl
 
         internal Task HandleConnectionBlockedAsync(string reason, CancellationToken cancellationToken)
         {
-            Log.Blocked(_config.Logger, _config.LogClientProvidedName, reason);
+            Log.Blocked(_config.Loggers.Connection, _config.LogClientProvidedName, reason);
             if (!_connectionBlockedAsyncWrapper.IsEmpty)
             {
                 return _connectionBlockedAsyncWrapper.InvokeAsync(this, new ConnectionBlockedEventArgs(reason, cancellationToken));
@@ -67,7 +66,7 @@ namespace RabbitMQ.Client.Impl
 
         internal Task HandleConnectionUnblockedAsync(CancellationToken cancellationToken)
         {
-            Log.Unblocked(_config.Logger, _config.LogClientProvidedName);
+            Log.Unblocked(_config.Loggers.Connection, _config.LogClientProvidedName);
             if (!_connectionUnblockedAsyncWrapper.IsEmpty)
             {
                 return _connectionUnblockedAsyncWrapper.InvokeAsync(this, AsyncEventArgs.CreateOrDefault(cancellationToken));

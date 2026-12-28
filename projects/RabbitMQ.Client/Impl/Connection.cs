@@ -113,7 +113,9 @@ namespace RabbitMQ.Client.Impl
 
         public bool IsOpen => CloseReason is null;
 
-        internal ILogger Logger => _config.Logger;
+        internal RabbitMqLoggers Loggers => _config.Loggers;
+
+        internal string LogClientProvidedName => _config.LogClientProvidedName;
 
         public int LocalPort => _frameHandler.LocalPort;
         public int RemotePort => _frameHandler.RemotePort;
@@ -307,11 +309,11 @@ namespace RabbitMQ.Client.Impl
 
                 if (_isReconnection)
                 {
-                    Log.Reestablished(_config.Logger, _config.LogClientProvidedName, Endpoint.HostName, Endpoint.Port);
+                    Log.Reestablished(_config.Loggers.Connection, _config.LogClientProvidedName, Endpoint.HostName, Endpoint.Port);
                 }
                 else
                 {
-                    Log.Established(_config.Logger, _config.LogClientProvidedName, Endpoint.HostName, Endpoint.Port);
+                    Log.Established(_config.Loggers.Connection, _config.LogClientProvidedName, Endpoint.HostName, Endpoint.Port);
                 }
                 return this;
             }
@@ -459,7 +461,7 @@ namespace RabbitMQ.Client.Impl
                         }
                         else
                         {
-                            LogCloseError("Couldn't close connection cleanly. Socket closed unexpectedly", ioe);
+                            LogCloseError(Log.SocketClosedUnexpectedly, "Couldn't close connection cleanly. Socket closed unexpectedly", ioe);
                         }
                     }
                 }
@@ -639,7 +641,7 @@ namespace RabbitMQ.Client.Impl
                 // We are quiescing, but still allow for server-close
             }
 
-            Log.ClosedByBroker(_config.Logger, _config.LogClientProvidedName, reason.ReplyCode, reason.ReplyText);
+            Log.ClosedByBroker(_config.Loggers.Connection, _config.LogClientProvidedName, reason.ReplyCode, reason.ReplyText);
             await OnShutdownAsync(reason)
                 .ConfigureAwait(false);
             await _session0.SetSessionClosingAsync(true, cancellationToken)
@@ -687,11 +689,9 @@ namespace RabbitMQ.Client.Impl
             return Interlocked.CompareExchange(ref _closeReason, reason, null) is null;
         }
 
-        private void LogCloseError(string error, Exception ex)
+        private void LogCloseError(Action<ILogger, string, string, Exception> write, string error, Exception ex)
         {
-            ESLog.Error(error, ex);
-            // The event source and shutdown report keep the text as it is.
-            Log.CloseFailed(_config.Logger, _config.LogClientProvidedName, error.TrimEnd(':', ' '), ex);
+            write(_config.Loggers.Connection, _config.LogClientProvidedName, error, ex);
 
             lock (_shutdownReport)
             {

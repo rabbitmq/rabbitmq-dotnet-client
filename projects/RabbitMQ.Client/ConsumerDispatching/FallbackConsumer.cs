@@ -41,21 +41,18 @@ namespace RabbitMQ.Client.ConsumerDispatching
 
         Task IAsyncBasicConsumer.HandleBasicCancelAsync(string consumerTag, CancellationToken cancellationToken)
         {
-            ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicCancelAsync)} for tag {consumerTag}");
             Log.ConsumerCallbackUnhandled(_logger, nameof(IAsyncBasicConsumer.HandleBasicCancelAsync), consumerTag);
             return Task.CompletedTask;
         }
 
         Task IAsyncBasicConsumer.HandleBasicCancelOkAsync(string consumerTag, CancellationToken cancellationToken)
         {
-            ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicCancelOkAsync)} for tag {consumerTag}");
             Log.ConsumerCallbackUnhandled(_logger, nameof(IAsyncBasicConsumer.HandleBasicCancelOkAsync), consumerTag);
             return Task.CompletedTask;
         }
 
         Task IAsyncBasicConsumer.HandleBasicConsumeOkAsync(string consumerTag, CancellationToken cancellationToken)
         {
-            ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicConsumeOkAsync)} for tag {consumerTag}");
             Log.ConsumerCallbackUnhandled(_logger, nameof(IAsyncBasicConsumer.HandleBasicConsumeOkAsync), consumerTag);
             return Task.CompletedTask;
         }
@@ -63,31 +60,56 @@ namespace RabbitMQ.Client.ConsumerDispatching
         Task IAsyncBasicConsumer.HandleBasicDeliverAsync(string consumerTag, ulong deliveryTag, bool redelivered, string exchange, string routingKey,
             IReadOnlyBasicProperties properties, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
         {
-            ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicDeliverAsync)} for tag {consumerTag}");
             Log.DeliveryUnhandled(_logger, consumerTag, deliveryTag);
             return Task.CompletedTask;
         }
 
         Task IAsyncBasicConsumer.HandleChannelShutdownAsync(object channel, ShutdownEventArgs reason)
         {
-            ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleChannelShutdownAsync)}");
             Log.ChannelShutdownUnhandled(_logger, nameof(IAsyncBasicConsumer.HandleChannelShutdownAsync));
             return Task.CompletedTask;
         }
 
         internal static partial class Log
         {
+            public static void ConsumerCallbackUnhandled(ILogger logger, string callback, string consumerTag)
+            {
+                if (RabbitMqClientEventSource.Log.IsEnabled())
+                {
+                    ESLog.Info($"Unhandled {callback} for tag {consumerTag}");
+                }
+                WriteConsumerCallbackUnhandled(logger, callback, consumerTag);
+            }
+
             [LoggerMessage(EventId = 400, EventName = "ConsumerCallbackUnhandled", Level = LogLevel.Information,
                 Message = "Unhandled {Callback} for consumer tag {ConsumerTag}")]
-            public static partial void ConsumerCallbackUnhandled(ILogger logger, string callback, string consumerTag);
+            private static partial void WriteConsumerCallbackUnhandled(ILogger logger, string callback, string consumerTag);
+
+            public static void ChannelShutdownUnhandled(ILogger logger, string callback)
+            {
+                if (RabbitMqClientEventSource.Log.IsEnabled())
+                {
+                    ESLog.Info($"Unhandled {callback}");
+                }
+                WriteChannelShutdownUnhandled(logger, callback);
+            }
 
             [LoggerMessage(EventId = 401, EventName = "ChannelShutdownUnhandled", Level = LogLevel.Information,
                 Message = "Unhandled {Callback}")]
-            public static partial void ChannelShutdownUnhandled(ILogger logger, string callback);
+            private static partial void WriteChannelShutdownUnhandled(ILogger logger, string callback);
+
+            public static void DeliveryUnhandled(ILogger logger, string consumerTag, ulong deliveryTag)
+            {
+                if (RabbitMqClientEventSource.Log.IsEnabled())
+                {
+                    ESLog.Info($"Unhandled {nameof(IAsyncBasicConsumer.HandleBasicDeliverAsync)} for tag {consumerTag}");
+                }
+                WriteDeliveryUnhandled(logger, consumerTag, deliveryTag);
+            }
 
             [LoggerMessage(EventId = 402, EventName = "DeliveryUnhandled", Level = LogLevel.Warning,
                 Message = "Unhandled delivery {DeliveryTag} for consumer tag {ConsumerTag}; no consumer processes it")]
-            public static partial void DeliveryUnhandled(ILogger logger, string consumerTag, ulong deliveryTag);
+            private static partial void WriteDeliveryUnhandled(ILogger logger, string consumerTag, ulong deliveryTag);
         }
     }
 }
