@@ -46,6 +46,49 @@ namespace Test.Integration.ConnectionRecovery
         {
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task TestConsumerOfDeletedQueueIsNotRecovered_GH2243(bool noWait)
+        {
+            string deletedQueue = GenerateQueueName();
+            string keptQueue = GenerateQueueName();
+            await _channel.QueueDeclareAsync(deletedQueue, false, true, false);
+            await _channel.QueueDeclareAsync(keptQueue, false, true, false);
+            await _channel.BasicConsumeAsync(deletedQueue, true, new AsyncEventingBasicConsumer(_channel));
+            string keptTag = await _channel.BasicConsumeAsync(keptQueue, true, new AsyncEventingBasicConsumer(_channel));
+
+            var conn = (AutorecoveringConnection)_conn;
+            await _channel.QueueDeleteAsync(deletedQueue, false, false, noWait);
+            Assert.Equal(1, conn.RecordedConsumersCount);
+
+            await CloseAndWaitForRecoveryAsync();
+
+            Assert.True(_channel.IsOpen);
+            await _channel.BasicCancelAsync(keptTag);
+        }
+
+        [Fact]
+        public async Task TestRefusedNoWaitDeleteKeepsRecordedConsumer_GH2243()
+        {
+            string queue = GenerateQueueName();
+            await _channel.QueueDeclareAsync(queue, true, false, false);
+            try
+            {
+                await _channel.BasicConsumeAsync(queue, true, new AsyncEventingBasicConsumer(_channel));
+
+                await using IChannel deletingChannel = await _conn.CreateChannelAsync();
+                await deletingChannel.QueueDeleteAsync(queue, ifUnused: true, ifEmpty: false, noWait: true);
+
+                Assert.Equal(1, ((AutorecoveringConnection)_conn).RecordedConsumersCount);
+            }
+            finally
+            {
+                await using IChannel cleanupChannel = await _conn.CreateChannelAsync();
+                await cleanupChannel.QueueDeleteAsync(queue);
+            }
+        }
+
         [Fact]
         public async Task TestThatDeletedExchangeBindingsDontReappearOnRecovery()
         {

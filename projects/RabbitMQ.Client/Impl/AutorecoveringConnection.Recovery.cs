@@ -589,7 +589,7 @@ namespace RabbitMQ.Client.Impl
                         // see rabbitmq/rabbitmq-dotnet-client#43
                         if (recordedQueue.IsServerNamed)
                         {
-                            await DeleteRecordedQueueAsync(oldName,
+                            await DeleteRecordedQueueAsync(oldName, deleteConsumers: false,
                                 recordedEntitiesSemaphoreHeld: recordedEntitiesSemaphoreHeld, cancellationToken)
                                 .ConfigureAwait(false);
                         }
